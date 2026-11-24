@@ -295,12 +295,14 @@ export class CompanionPairSetup {
     });
   }
 
-  /** Parse buffered frames, handing each to the oldest waiter or queuing it. */
+  /** Parse buffered frames, handing each to the oldest waiter or queuing it. Empty frames are dropped. */
   private processFrames(): void {
     const { frames, remainder } = parseFrames(this.buffer);
     this.buffer = remainder;
 
     for (const frame of frames) {
+      // tvOS 27 answers PS_Start with an empty 0x01 frame before M2; it carries no pairing data.
+      if (frame.payload.length === 0) continue;
       const resolver = this.pendingFrameResolvers.shift();
       if (resolver) {
         resolver(frame);

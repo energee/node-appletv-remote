@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- Companion pair-setup works on tvOS 27. The Apple TV now answers M1 with an empty `0x01` frame
+  before M2, which pair-setup tried to decode as OPACK and failed with
+  `OPACK: unexpected end of buffer` before any PIN was shown. Empty frames are now skipped, as the
+  established Companion connection already does.
 - AirPlay, Companion and standalone MRP pair-setup now verify the accessory's M6 signature before
   returning credentials, and a missing, malformed or invalid signature fails pairing. This proves
   the sender holds the key it presents and that M6 belongs to this SRP session. It does not prove
