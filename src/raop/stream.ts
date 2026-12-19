@@ -37,7 +37,15 @@ export type RaopNowPlayingSnapshot = Readonly<
 >;
 const IDLE_NOW_PLAYING: RaopNowPlayingSnapshot = Object.freeze({ state: 'idle' });
 
+export type RaopProtocolVersion = 'auto' | '1' | '2';
+
 export interface RaopStreamOptions {
+  /** Override automatic TXT-based selection: 1 is legacy RAOP, 2 is AirPlay 2 realtime. Capability/auth checks still apply. */
+  protocolVersion?: RaopProtocolVersion;
+  /** Local IPv4 UDP timing port, 0..65535; omitted or 0 asks the OS for an ephemeral port. */
+  timingPort?: number;
+  /** Local IPv4 UDP control/resend port, 0..65535; omitted or 0 asks the OS for an ephemeral port. */
+  controlPort?: number;
   /** Cancellation interrupts source reads, setup or playback and performs bounded teardown. */
   signal?: AbortSignal;
   /** Receiver volume percentage, 0 (mute) through 100 (0 dB). */
@@ -201,8 +209,11 @@ export class RaopStream extends EventEmitter<{ nowPlaying: [snapshot: RaopNowPla
     this.snapshot = Object.freeze(snapshot);
     this.emit('nowPlaying', this.snapshot);
   }
-  /** `airplay2` when features bit 38 (unified media control) or 48 (CoreUtils pairing) is set, else `legacy`. */
-  readonly profile: 'legacy' | 'airplay2';
+  private readonly automaticProfile: 'legacy' | 'airplay2';
+  private selectedProfile: 'legacy' | 'airplay2';
+  /** Automatic TXT-selected profile before ownership; selected per-session profile afterwards. */
+  get profile(): 'legacy' | 'airplay2' { return this.selectedProfile; }
+  private readonly legacySupported: boolean;
   /** Transient pairing is allowed only when system pairing (43) or CoreUtils pairing (48) is advertised. */
   private readonly transientPairingEligible: boolean;
   private readonly requiresLegacySeed: boolean;
@@ -232,7 +243,8 @@ export class RaopStream extends EventEmitter<{ nowPlaying: [snapshot: RaopNowPla
     if (!features || flags.some(value => !/^(?:0x)?[\da-f]{1,8}$/i.test(value))) throw new Error('Unsupported RAOP receiver flags');
     const status = flags.reduce((value, flag) => value | Number.parseInt(flag, 16), 0);
     const featureBits = BigInt('0x' + features[1]) | (BigInt('0x' + (features[2] ?? '0')) << 32n);
-    this.profile = featureBits & ((1n << 38n) | (1n << 48n)) ? 'airplay2' : 'legacy';
+    this.automaticProfile = featureBits & ((1n << 38n) | (1n << 48n)) ? 'airplay2' : 'legacy';
+    this.selectedProfile = this.automaticProfile;
     this.transientPairingEligible = !!(featureBits & ((1n << 43n) | (1n << 48n)));
     // Access-control modes remain unsupported. Legacy Digest authentication is only evidenced by pw and bit 0x80.
     this.requiresPassword = (txt.pw !== undefined && txt.pw !== 'false') || !!(status & 0x80);
@@ -240,10 +252,12 @@ export class RaopStream extends EventEmitter<{ nowPlaying: [snapshot: RaopNowPla
       throw new Error('Unsupported RAOP receiver: access control required');
     }
     // Legacy-only rules. Apple TVs advertise flags=0x244 (includes 0x200), so the PIN rule must not apply to AirPlay 2.
-    this.requiresLegacySeed = this.profile === 'legacy' && !!(status & 0x208);
+    this.requiresLegacySeed = !!(status & 0x208);
     // Bits 40 (buffered audio) and 43 (system pairing) without 38/48 need setup legacy RAOP cannot do.
     const modernOnly = featureBits & ((1n << 40n) | (1n << 43n));
-    if (this.profile === 'legacy' && (!has('cn', '0') || !has('et', '0') || !has('tp', 'UDP') || txt.sr !== '44100' || txt.ss !== '16' || txt.ch !== '2' || modernOnly)) {
+    this.legacySupported = !!has('cn', '0') && !!has('et', '0') && !!has('tp', 'UDP')
+      && txt.sr === '44100' && txt.ss === '16' && txt.ch === '2' && !modernOnly;
+    if (this.profile === 'legacy' && !this.legacySupported) {
       throw new Error('Unsupported RAOP receiver: requires legacy UDP unencrypted PCM16 stereo 44100 Hz');
     }
   }
@@ -255,10 +269,20 @@ export class RaopStream extends EventEmitter<{ nowPlaying: [snapshot: RaopNowPla
    * Resolves after the silence latency tail and bounded best-effort teardown.
    */
   async stream(pcm: RaopPcmSource, options: RaopStreamOptions = {}): Promise<void> {
-    const { password } = options;
+    const { protocolVersion = 'auto', timingPort = 0, controlPort = 0, password } = options;
+    if (protocolVersion !== 'auto' && protocolVersion !== '1' && protocolVersion !== '2') throw new Error('RAOP protocolVersion must be auto, 1 or 2');
+    let profile = this.automaticProfile;
+    if (protocolVersion === '1') profile = 'legacy';
+    else if (protocolVersion === '2') profile = 'airplay2';
+    if (profile === 'legacy' && !this.legacySupported) throw new Error('Receiver does not support legacy RAOP UDP unencrypted PCM16 stereo 44100 Hz');
+    if (profile === 'airplay2' && this.automaticProfile !== 'airplay2') throw new Error('Receiver does not advertise AirPlay 2 realtime support');
+    for (const [name, port] of [['timingPort', timingPort], ['controlPort', controlPort]] as const) {
+      if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(`RAOP ${name} must be an integer between 0 and 65535`);
+    }
+    if (timingPort !== 0 && timingPort === controlPort) throw new Error('RAOP timingPort and controlPort must differ unless both are ephemeral (0)');
     if (password !== undefined && (typeof password !== 'string' || password.length === 0)) throw new Error('RAOP password must be a non-empty string');
-    if (this.profile === 'airplay2' && password !== undefined) throw new Error('RAOP password is only supported by legacy receivers');
-    if (this.profile === 'airplay2' && this.requiresPassword) throw new Error('Unsupported AirPlay 2 RAOP receiver: password authentication is not supported');
+    if (profile === 'airplay2' && password !== undefined) throw new Error('RAOP password is only supported by legacy receivers');
+    if (profile === 'airplay2' && this.requiresPassword) throw new Error('Unsupported AirPlay 2 RAOP receiver: password authentication is not supported');
     if (this.requiresPassword && password === undefined) throw new Error('RAOP receiver requires a password');
     if (Buffer.isBuffer(pcm) ? pcm.length === 0 || pcm.length % 4 : !pcm || typeof pcm[Symbol.asyncIterator] !== 'function') throw new Error('Expected non-empty complete PCM16 stereo frames or an async Buffer source');
     if (options.volume !== undefined) this.volumeBody(options.volume);
@@ -267,20 +291,21 @@ export class RaopStream extends EventEmitter<{ nowPlaying: [snapshot: RaopNowPla
       if (options.metadata.artwork !== undefined) this.artworkBody(options.metadata.artwork);
     }
     if (options.duration !== undefined) this.progressBody(options.duration);
-    if (this.profile === 'airplay2' && options.credentials !== undefined && !validHAPCredentials(options.credentials)) {
+    if (profile === 'airplay2' && options.credentials !== undefined && !validHAPCredentials(options.credentials)) {
       throw new Error('Invalid AirPlay 2 HAP credentials');
     }
-    if (this.profile === 'airplay2' && options.credentials === undefined && !this.transientPairingEligible) {
+    if (profile === 'airplay2' && options.credentials === undefined && !this.transientPairingEligible) {
       throw new Error('AirPlay 2 RAOP receiver does not advertise transient pairing eligibility');
     }
-    if (this.profile === 'airplay2' && options.legacySeed !== undefined) throw new Error('RAOP legacy seed is not used by AirPlay 2 receivers');
-    if (this.profile === 'legacy' && options.credentials !== undefined) throw new Error('HAP credentials are not used by legacy RAOP receivers');
-    if (this.requiresLegacySeed && !options.legacySeed) throw new Error('RAOP receiver requires a previously paired legacy seed');
+    if (profile === 'airplay2' && options.legacySeed !== undefined) throw new Error('RAOP legacy seed is not used by AirPlay 2 receivers');
+    if (profile === 'legacy' && options.credentials !== undefined) throw new Error('HAP credentials are not used by legacy RAOP receivers');
+    if (profile === 'legacy' && this.requiresLegacySeed && !options.legacySeed) throw new Error('RAOP receiver requires a previously paired legacy seed');
     if (options.legacySeed !== undefined && (!Buffer.isBuffer(options.legacySeed) || options.legacySeed.length !== 32)) throw new Error('RAOP legacy seed must contain 32 bytes');
     if (options.signal !== undefined && !(options.signal instanceof AbortSignal)) throw new Error('RAOP signal must be an AbortSignal');
     if (options.signal?.aborted) throw new Error('RAOP aborted');
     if (this.used) throw new Error('RAOP stream is one-shot');
     this.used = true;
+    this.selectedProfile = profile;
     const legacySeed = options.legacySeed ? Buffer.from(options.legacySeed) : undefined;
     const controller = new AbortController(); this.cancellation = controller;
     const abort = () => controller.abort(options.signal?.reason);
@@ -356,19 +381,20 @@ export class RaopStream extends EventEmitter<{ nowPlaying: [snapshot: RaopNowPla
       let payload = await readPacket();
       controller.signal.throwIfAborted();
       const client = new RtspClient(await connectSocket(this.address, this.port, 5000, controller.signal), fail); this.client = client;
-      const bind = async () => {
+      const bind = async (name: string, port = 0) => {
         controller.signal.throwIfAborted();
-        const socket = createSocket('udp4'); sockets.push(socket); socket.on('error', fail);
+        const socket = createSocket('udp4'); sockets.push(socket);
+        socket.on('error', error => fail(new Error(`RAOP ${name} UDP socket (${client.socket.localAddress}:${port}): ${error.message}`, { cause: error })));
         await new Promise<void>((resolve, reject) => {
           const aborted = () => { cleanup(); reject(new Error('RAOP aborted')); };
           const error = (error: Error) => { cleanup(); reject(error); };
           const cleanup = () => { controller.signal.removeEventListener('abort', aborted); socket.removeListener('error', error); };
           controller.signal.addEventListener('abort', aborted, { once: true }); socket.once('error', error);
-          socket.bind(0, client.socket.localAddress, () => { cleanup(); resolve(); });
+          socket.bind(port, client.socket.localAddress, () => { cleanup(); resolve(); });
         });
         return socket;
       };
-      const control = await bind(); const timing = await bind(); const audio = await bind();
+      const control = await bind('control', controlPort); const timing = await bind('timing', timingPort); const audio = await bind('audio');
       client.setLocalUri(this.ssrc);
       if (legacySeed) {
         // Legacy verification proves the client key only and does not enable HAP transport encryption.
@@ -378,15 +404,15 @@ export class RaopStream extends EventEmitter<{ nowPlaying: [snapshot: RaopNowPla
           }, body, controller.signal, 5000, path)).body,
         }, legacySeed);
       }
-      let serverPort: number; let controlPort: number;
+      let serverPort: number; let receiverControlPort: number;
       // 0 until a legacy SETUP names one: any receiver port may ask for timing.
-      let timingPort = 0;
+      let receiverTimingPort = 0;
       // One wall-clock sample anchors every session NTP timestamp to monotonic time.
       const clockStart = performance.now(); const clockEpoch = Date.now();
       const ntpMilliseconds = () => clockEpoch + performance.now() - clockStart;
       // Answer timing before SETUP: AirPlay 2 receivers query the timing port before replying to the base SETUP.
       timing.on('message', (request, remote) => {
-        if (controller.signal.aborted || remote.address !== this.address || (timingPort !== 0 && remote.port !== timingPort)) return;
+        if (controller.signal.aborted || remote.address !== this.address || (receiverTimingPort !== 0 && remote.port !== receiverTimingPort)) return;
         const received = ntpMilliseconds(); const response = timingReply(request, received, ntpMilliseconds());
         if (response) timing.send(response, remote.port, remote.address, () => {});
       });
@@ -396,7 +422,7 @@ export class RaopStream extends EventEmitter<{ nowPlaying: [snapshot: RaopNowPla
         // Receivers may omit Session in this profile; '0' is sent instead, as the reference does (unverified on hardware).
         if (airplay2.session !== undefined && !/^[\w.-]+$/.test(airplay2.session)) throw new Error('Invalid RAOP session');
         this.session = airplay2.session ?? '0';
-        serverPort = airplay2.serverPort; controlPort = airplay2.controlPort;
+        serverPort = airplay2.serverPort; receiverControlPort = airplay2.controlPort;
       } else {
         const sdp = `v=0\r\no=iTunes ${this.ssrc} 0 IN IP4 ${client.socket.localAddress}\r\ns=iTunes\r\nc=IN IP4 ${this.address}\r\nt=0 0\r\nm=audio 0 RTP/AVP 96\r\na=rtpmap:96 L16/44100/2\r\na=fmtp:96 352 0 16 40 10 14 2 255 0 0 44100\r\n`;
         if (password !== undefined) await client.requestLegacyAnnounce({ 'Content-Type': 'application/sdp' }, Buffer.from(sdp), password, controller.signal);
@@ -413,13 +439,13 @@ export class RaopStream extends EventEmitter<{ nowPlaying: [snapshot: RaopNowPla
           if (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > 65535) throw new Error(`Invalid RAOP ${name}`);
           return Number(value);
         };
-        serverPort = remotePort('server_port'); controlPort = remotePort('control_port');
+        serverPort = remotePort('server_port'); receiverControlPort = remotePort('control_port');
         // An omitted or explicit timing_port=0 is treated as 0; then any receiver port may ask for timing.
-        timingPort = parameters.has('timing_port') && parameters.get('timing_port') !== '0' ? remotePort('timing_port') : 0;
+        receiverTimingPort = parameters.has('timing_port') && parameters.get('timing_port') !== '0' ? remotePort('timing_port') : 0;
       }
       let resendWindow = performance.now(); let resendBudget = 100;
       control.on('message', (request, remote) => {
-        if (controller.signal.aborted || remote.address !== this.address || remote.port !== controlPort) return;
+        if (controller.signal.aborted || remote.address !== this.address || remote.port !== receiverControlPort) return;
         if (performance.now() - resendWindow >= 1000) { resendWindow = performance.now(); resendBudget = 100; }
         const packets = history.resend(request, resendBudget);
         resendBudget -= packets.length;
@@ -456,7 +482,7 @@ export class RaopStream extends EventEmitter<{ nowPlaying: [snapshot: RaopNowPla
       let start = performance.now(); let epoch = ntpMilliseconds(); let sentFrames = 0; let firstSync = true;
       const sync = () => {
         if (controller.signal.aborted) return;
-        control.send(syncPacket(this.timestamp, 66150, epoch + sentFrames / SAMPLE_RATE * 1000, firstSync), controlPort, this.address, error => { if (error) fail(error); });
+        control.send(syncPacket(this.timestamp, 66150, epoch + sentFrames / SAMPLE_RATE * 1000, firstSync), receiverControlPort, this.address, error => { if (error) fail(error); });
         firstSync = false;
       };
       sync(); syncTimer = setInterval(sync, 1000);

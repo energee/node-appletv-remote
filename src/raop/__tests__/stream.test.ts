@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { airplay2Receiver, closedPort } from './airplay2-receiver.js';
 import { legacyPairReceiver } from '../../auth/__tests__/legacy-pair-receiver.js';
 import { LegacyPairSetup } from '../../auth/legacy-pair-setup.js';
-import type { RaopNowPlayingSnapshot } from '../stream.js';
+import type { RaopNowPlayingSnapshot, RaopStreamOptions } from '../stream.js';
 
 const observed = vi.hoisted(() => ({ sockets: [] as import('node:dgram').Socket[] }));
 const controlledClock = vi.hoisted(() => ({ now: undefined as number | undefined }));
@@ -171,6 +171,136 @@ async function receiver(mode = 'normal') {
   receivers.push(result); return result;
 }
 const txt = { cn: '0', et: '0', sr: '44100', ss: '16', ch: '2', tp: 'UDP', pw: 'false', md: '0' };
+
+/** Reserve a loopback port, then release it for the sender's explicit-port tests. */
+async function availablePort(): Promise<number> {
+  const socket = createSocket('udp4');
+  socket.bind(0, '127.0.0.1'); await once(socket, 'listening');
+  const port = socket.address().port;
+  socket.close(); await once(socket, 'close');
+  return port;
+}
+
+describe('RAOP per-session streaming settings', () => {
+  it.each([undefined, 'auto', '1'] as const)('advertises actual bound legacy ports with version %s', async protocolVersion => {
+    const { RaopStream } = await load(); const peer = await receiver();
+    const controlPort = await availablePort();
+    let timingPort = await availablePort();
+    while (timingPort === controlPort) timingPort = await availablePort();
+    const firstSocket = observed.sockets.length;
+    const stream = new RaopStream('127.0.0.1', peer.port, txt);
+    useControlledClock();
+    await stream.stream(Buffer.alloc(4), { protocolVersion, controlPort, timingPort });
+    const setup = peer.requests.find(request => request.method === 'SETUP')!;
+    expect(setup.headers.transport).toContain(`control_port=${controlPort};timing_port=${timingPort}`);
+    expect(peer.localTiming).toBe(timingPort);
+    await waitForIo(() => peer.timingReplies.length > 0);
+    expect(stream.profile).toBe('legacy');
+    for (const socket of observed.sockets.slice(firstSocket)) expect(() => socket.address()).toThrow();
+    const probe = createSocket('udp4');
+    try {
+      probe.bind(controlPort, '127.0.0.1'); await once(probe, 'listening');
+      expect(probe.address().port).toBe(controlPort);
+    } finally { probe.close(); }
+  });
+
+  it('keeps omitted and zero UDP ports ephemeral and distinct', async () => {
+    const { RaopStream } = await load(); const peer = await receiver();
+    useControlledClock();
+    await new RaopStream('127.0.0.1', peer.port, txt).stream(Buffer.alloc(4), { timingPort: 0, controlPort: 0 });
+    const setup = peer.requests.find(request => request.method === 'SETUP')!;
+    const controlPort = Number(/control_port=(\d+)/.exec(setup.headers.transport)![1]);
+    const timingPort = Number(/timing_port=(\d+)/.exec(setup.headers.transport)![1]);
+    expect(controlPort).toBeGreaterThan(0); expect(timingPort).toBeGreaterThan(0);
+    expect(controlPort).not.toBe(timingPort);
+    expect(peer.timingReplies.length).toBeGreaterThan(0);
+  });
+
+  it('validates modes and both port ranges before taking source ownership', async () => {
+    const { RaopStream } = await load();
+    const invalid: unknown[] = [
+      { protocolVersion: '3' }, { protocolVersion: 1 }, { protocolVersion: null },
+      { timingPort: 12345, controlPort: 12345 },
+      ...[-1, 65536, 0.5, Number.NaN, Infinity, '123', null].flatMap(port => [{ timingPort: port }, { controlPort: port }]),
+    ];
+    for (const options of invalid) {
+      const source = Readable.from([Buffer.alloc(4)]);
+      await expect(new RaopStream('127.0.0.1', 7000, txt).stream(source, options as RaopStreamOptions)).rejects.toThrow(/protocolVersion|Port/);
+      expect(source.destroyed).toBe(false);
+      source.destroy();
+    }
+    for (const ports of [{ timingPort: 0, controlPort: 65535 }, { timingPort: 1, controlPort: 0 }]) {
+      const source = Readable.from([Buffer.alloc(4)]);
+      const cancellation = new AbortController(); cancellation.abort();
+      await expect(new RaopStream('127.0.0.1', 7000, txt).stream(source, { ...ports, signal: cancellation.signal })).rejects.toThrow(/aborted/);
+      expect(source.destroyed).toBe(false);
+      source.destroy();
+    }
+    expect(() => new RaopStream('::1', 7000, txt)).toThrow(/IPv4/);
+    expect(() => new RaopStream('::ffff:127.0.0.1', 7000, txt)).toThrow(/IPv4/);
+  });
+
+  it('preserves capability and authentication requirements when explicitly selecting a version', async () => {
+    const { RaopStream } = await load();
+    const source = Readable.from([Buffer.alloc(4)]);
+    try {
+      await expect(new RaopStream('127.0.0.1', 7000, txt).stream(source, { protocolVersion: '2' })).rejects.toThrow(/AirPlay 2.*support/);
+      await expect(new RaopStream('127.0.0.1', 7000, { ...txt, ft: '0x0,0x140' }).stream(source, { protocolVersion: '1' })).rejects.toThrow(/legacy RAOP/);
+      await expect(new RaopStream('127.0.0.1', 7000, { ...txt, ft: '0x0,0x40' }).stream(source, { protocolVersion: '2' })).rejects.toThrow(/transient pairing eligibility/);
+      await expect(new RaopStream('127.0.0.1', 7000, { ...txt, ft: '0x0,0x40', sf: '0x200' }).stream(source, { protocolVersion: '1' })).rejects.toThrow(/legacy seed/);
+      await expect(new RaopStream('127.0.0.1', 7000, { ...txt, pw: 'true' }).stream(source, { protocolVersion: '1' })).rejects.toThrow(/requires a password/);
+      expect(source.destroyed).toBe(false);
+    } finally { source.destroy(); }
+  });
+
+  it('allows explicit legacy mode only when a modern advertisement also supports the legacy profile', async () => {
+    const { RaopStream } = await load(); const peer = await receiver();
+    const stream = new RaopStream('127.0.0.1', peer.port, { ...txt, ft: '0x0,0x40' });
+    expect(stream.profile).toBe('airplay2');
+    useControlledClock();
+    await stream.stream(Buffer.alloc(4), { protocolVersion: '1' });
+    expect(stream.profile).toBe('legacy');
+    expect(peer.requests[0].method).toBe('ANNOUNCE');
+    expect(peer.packets.length).toBeGreaterThan(0);
+  });
+
+  it.each(['control', 'timing'] as const)('releases partial binds and source after a %s port collision', async name => {
+    const { RaopStream } = await load(); const peer = await receiver();
+    const occupied = createSocket('udp4');
+    occupied.bind(0, '127.0.0.1'); await once(occupied, 'listening');
+    const port = occupied.address().port;
+    const firstSocket = observed.sockets.length;
+    const source = Readable.from([Buffer.alloc(4)]);
+    try {
+      await expect(new RaopStream('127.0.0.1', peer.port, txt).stream(source, { [`${name}Port`]: port })).rejects.toThrow(new RegExp(`${name}.*EADDRINUSE`));
+      await turn();
+      expect(source.destroyed).toBe(true);
+      expect(peer.requests).toHaveLength(0);
+      const senderSockets = observed.sockets.slice(firstSocket);
+      expect(senderSockets).toHaveLength(name === 'control' ? 1 : 2);
+      for (const socket of senderSockets) expect(() => socket.address()).toThrow();
+    } finally { occupied.close(); }
+  });
+
+  it('releases configured ports when setup is cancelled', async () => {
+    const { RaopStream } = await load(); const peer = await receiver('hang');
+    const timingPort = await availablePort(); const cancellation = new AbortController();
+    const source = Readable.from([Buffer.alloc(4)]);
+    const firstSocket = observed.sockets.length;
+    const playing = new RaopStream('127.0.0.1', peer.port, txt).stream(source, { protocolVersion: '1', timingPort, signal: cancellation.signal }).catch(error => error);
+    try {
+      await waitForIo(() => peer.requests.some(request => request.method === 'ANNOUNCE'));
+      cancellation.abort(new Error('Stop setup'));
+      expect(await playing).toEqual(new Error('Stop setup'));
+      await turn();
+      for (const socket of observed.sockets.slice(firstSocket)) expect(() => socket.address()).toThrow();
+      const probe = createSocket('udp4');
+      try { probe.bind(timingPort, '127.0.0.1'); await once(probe, 'listening'); }
+      finally { probe.close(); }
+      expect(source.destroyed).toBe(true);
+    } finally { cancellation.abort(); await playing; }
+  });
+});
 
 describe('legacy RAOP streaming', () => {
   it.each([undefined, 0, 0.5])('publishes immutable short-track progress without padding or drain for duration %s', async duration => {

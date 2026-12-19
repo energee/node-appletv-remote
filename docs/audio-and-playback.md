@@ -151,8 +151,8 @@ receiver/media compatibility list. This does not change the tvOS 26.6 MP4 limita
 ## RAOP and AirPlay 2 audio (experimental, partial #22)
 
 `RaopStream` sends actual paced UDP audio, not a playback stub. It is a separate
-one-shot API, not `AppleTV`/MRP playback. Two profiles are supported, chosen from the
-receiver's TXT record: **legacy** receivers accepting unencrypted PCM/L16 over IPv4
+one-shot API, not `AppleTV`/MRP playback. Two profiles are supported, automatically chosen from the
+receiver's TXT record unless overridden per session: **legacy** receivers accepting unencrypted PCM/L16 over IPv4
 UDP, with optional legacy PIN pair-verification, and **AirPlay 2 realtime** audio to
 HAP-paired receivers (current Apple TVs), described below.
 Hardware status: AirPlay 2 realtime audio, RAOP discovery and `wavPcm` are verified on the
@@ -391,6 +391,37 @@ import { createReadStream } from 'node:fs';
 import { RaopStream, wavPcm } from 'node-appletv-remote';
 
 await new RaopStream(address, raopPort, raopTxt).stream(wavPcm(createReadStream('tone.wav')), { volume: 50 });
+```
+
+**Per-session streaming settings.** `RaopStreamOptions` accepts
+`protocolVersion?: 'auto' | '1' | '2'`, `timingPort?: number`, and
+`controlPort?: number`. Omitted version or `'auto'` keeps TXT-based selection;
+`'1'` requests legacy RAOP and `'2'` requests AirPlay 2 realtime (not buffered audio).
+An explicit version overrides automatic selection only when the advertisement
+supports that profile. Legacy mode still requires the advertised UDP/unencrypted
+PCM16 stereo 44.1 kHz capabilities and excludes modern-only modes; AirPlay 2 still
+requires its advertised feature bits. Password, legacy seed, HAP credentials,
+transient eligibility, and access-control checks are unchanged. There is no
+authentication downgrade or automatic retry with another version.
+`sender.profile` reports automatic selection initially and the selected profile
+after source ownership begins.
+
+Timing/control ports are local UDP integers from 0 through 65535; omitted or 0
+keeps ephemeral allocation. They must differ when both are nonzero. They are not
+receiver ports and do not configure the TCP or audio-data UDP ports. Each socket
+binds the local interface selected by the TCP route, and SETUP advertises the
+**actual bound ports**, including OS-assigned ephemeral ports. Settings are only
+for this `stream()` call; the sender does not read persisted/global settings.
+Version and port validation occurs before source ownership. A bind conflict fails
+with the socket role, local endpoint and OS error; already-created sockets and the
+owned source are released on failure or cancellation. IPv4 endpoints remain
+required, including for AirPlay 2; IPv6 and IPv4-mapped IPv6 literals are rejected.
+
+```typescript
+await sender.stream(pcm, {
+  protocolVersion: '2', credentials,
+  timingPort: 6001, controlPort: 6002,
+});
 ```
 
 The TCP route selects the local interface; all three UDP sockets bind only to
