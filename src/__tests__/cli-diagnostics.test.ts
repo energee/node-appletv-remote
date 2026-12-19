@@ -152,6 +152,32 @@ it('keeps partial connectivity and classifies refusal without exposing network e
   expect(report.hypotheses).toContainEqual(expect.objectContaining({ code: 'endpoint_reachability' }));
   expect(JSON.stringify(report)).not.toContain(tv.address);
 });
+it('does not apply an AirPlay address override to the discovered Companion endpoint', async () => {
+  records[0].settings = { airplay: { endpoint: { address: '192.0.2.99', port: 7001 } } };
+  let companionAddress: string | undefined;
+  vi.mocked(AppleTV.prototype.connectCompanion).mockImplementation(async function (this: AppleTV) {
+    companionAddress = Reflect.get(this, 'companionAddress');
+  });
+  const report = await diagnose({ connect: true, storageFile: '/private/store' });
+  expect(companionAddress).toBe(tv.address);
+  expect(report.services).toContainEqual(expect.objectContaining({ protocol: 'companion', check: 'ready' }));
+});
+
+it('checks protocol-specific generic port overrides just like normal CLI connections', async () => {
+  vi.mocked(scan).mockResolvedValue([{ ...tv, companionPort: undefined }] as DiscoveredDevice[]);
+  records[0].credentials = { mrp: encoded, companion: encoded, dmap: { guid: '0x0123456789ABCDEF' } };
+  records[0].settings = {
+    mrp: { endpoint: { address: '192.0.2.51', port: 49152 } },
+    companion: { endpoint: { address: '192.0.2.52', port: 49153 } },
+    dmap: { endpoint: { address: '192.0.2.53', port: 3689 } },
+  };
+  const report = await diagnose({ connect: true, storageFile: '/private/store' });
+  for (const protocol of ['mrp', 'companion', 'dmap']) {
+    expect(report.services).toContainEqual(expect.objectContaining({ protocol, configuredEndpoint: true, check: 'ready' }));
+  }
+  expect(DmapClient.prototype.connect).toHaveBeenCalledWith('0x0123456789ABCDEF');
+});
+
 it('closes in-flight setup at the consented connection-check deadline', async () => {
   vi.useFakeTimers();
   let rejectSetup: ((error: Error) => void) | undefined;

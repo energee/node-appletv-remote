@@ -139,14 +139,15 @@ export async function diagnose(options: DiagnosticOptions): Promise<DiagnosticRe
     const mrp = record.settings?.mrp?.endpoint;
     const companion = record.settings?.companion?.endpoint;
     const dmap = record.settings?.dmap?.endpoint;
-    configured.address = airplay?.address ?? configured.address;
+    const address = configured.address;
+    configured.address = airplay?.address ?? address;
     configured.port = airplay?.port ?? configured.port;
-    configured.mrpAddress = mrp?.mrpAddress ?? mrp?.address ?? configured.mrpAddress;
-    configured.mrpPort = mrp?.mrpPort ?? configured.mrpPort;
-    configured.companionAddress = companion?.companionAddress ?? companion?.address ?? configured.companionAddress;
-    configured.companionPort = companion?.companionPort ?? configured.companionPort;
-    configured.dmapAddress = dmap?.dmapAddress ?? dmap?.address ?? configured.dmapAddress;
-    configured.dmapPort = dmap?.dmapPort ?? configured.dmapPort;
+    configured.mrpAddress = mrp?.mrpAddress ?? mrp?.address ?? configured.mrpAddress ?? address;
+    configured.mrpPort = mrp?.mrpPort ?? mrp?.port ?? configured.mrpPort;
+    configured.companionAddress = companion?.companionAddress ?? companion?.address ?? configured.companionAddress ?? address;
+    configured.companionPort = companion?.companionPort ?? companion?.port ?? configured.companionPort;
+    configured.dmapAddress = dmap?.dmapAddress ?? dmap?.address ?? configured.dmapAddress ?? address;
+    configured.dmapPort = dmap?.dmapPort ?? dmap?.port ?? configured.dmapPort;
   }
   const credentials: SessionCredentials = record ? {
     airplay: store.hap(record.key, 'airplay'), mrp: store.hap(record.key, 'mrp'),
