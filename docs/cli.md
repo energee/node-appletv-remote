@@ -187,6 +187,11 @@ and scoped IPv6 observations are recorded in the
 [library guide](library.md#targeted-discovery-interoperability); routed discovery
 still depends on responder/network behavior and is not verified by those observations.
 
+A device listed by `atv scan` may be advertised by a sleep proxy. Neither a
+listing nor a missed reply tells you whether the device is asleep. For a paired
+device, `atv power [deviceId]` requests its reported state instead; a connection
+failure is not an `off` result.
+
 Control commands use the public `DeviceSession` operation policy, not a separate CLI router.
 Navigation/media/volume prefer eligible AirPlay MRP, enabled standalone MRP, then Companion
 and supported DMAP controls; wake/suspend prefer Companion. A one-shot opens only the selected

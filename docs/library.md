@@ -45,6 +45,16 @@ grace period; it is not a persistent device cache. Refreshes and goodbyes still 
 when its bounded capacity prevents adding a new record. Missing target responses do
 not suppress ordinary multicast results or prove a device absent/asleep.
 
+### Can a scan identify a sleeping Apple TV?
+
+No. A sleep proxy can answer for a device, but `scan()` cannot attribute an
+individual answer to a proxy. Even an mDNS OWNER option is ambiguous:
+[Apple's responder](https://github.com/apple-oss-distributions/mDNSResponder/blob/d4658af3f5f291311c6aee4210aa6d39bda82bbe/mDNSCore/mDNS.c#L14252-L14258)
+also sends it after a host wakes or joins a network. Keep power unknown when
+you only have discovery data. Use `fetchPowerState()` on an authenticated
+connection for the receiver's reported state; `Off` does not identify who
+answered the DNS query.
+
 ### Targeted discovery interoperability
 
 Same-link DNS datagrams were captured privately from the owned Node UDP sockets;
