@@ -83,9 +83,9 @@ Other models and tvOS versions are untested; reports are welcome.
 | Feature | Status |
 |---|---|
 | Discovery, AirPlay and Companion pairing | Verified |
-| Navigation, media commands, button tap/double-tap/hold, touch swipes | Verified over MRP |
+| Navigation, media commands, button tap/double-tap/hold, touch swipes | Verified over MRP. With Companion alone on AppleTV6,2 / tvOS 26.6.1, Home and all four directions worked, as did Plex play, pause and ten-second skips in both directions ([#83](https://github.com/energee/node-appletv-remote/issues/83)). |
 | Apps, accounts, power state, app launch by URL | Verified; power is read from MRP, so a sleeping TV reports `off` |
-| Volume | Absolute set/read verified with AirPods output; TV speakers do not allow absolute volume |
+| Volume | Absolute set/read verified over MRP with AirPods output; TV speakers do not allow absolute volume. Companion-only volume direction remains unresolved (#83). |
 | Audio output routing | Add/remove verified; `setOutputDevices` and routing errors unverified (#46) |
 | IPv6 (global, ULA, link-local) | Verified for MRP and Companion |
 | AirPlay 2 audio streaming (`RaopStream`) | Library PCM/WAV and FFmpeg-decoded MP3/cancel verified. Paired CLI local MP3/FLAC and HTTP MP3 were audible on AppleTV6,2 / tvOS 26.6; native SIGINT closed the decoder and sender. RAOP text/artwork/progress requests were accepted but not displayed on tvOS 26.6 (#22, #80). |

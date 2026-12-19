@@ -249,11 +249,21 @@ On at follow-up. The sequence stopped before repeated sleep and post-sleep key d
 No state is inferred from acceptance, no failed action is retried automatically, and
 the full media/volume/power matrices remain open.
 
-On this model, [Companion-only testing](https://github.com/energee/node-appletv-remote/issues/83)
-also found that the default backward skip was acknowledged without a position change
-in Plex, although explicit 30-second skips worked in both directions. With AirPods,
-one acknowledged `volumeDown()` **increased** perceived volume. Do not use repeated
-decrements as a safety limit or rely on a cached level to confirm the direction.
+### Companion-only navigation and playback
+
+On AppleTV6,2 running tvOS 26.6.1, [Companion-only testing](https://github.com/energee/node-appletv-remote/issues/83)
+confirmed Home and all four directions on the Home Screen, plus `play()` and `pause()`
+in Plex. While paused, both `skipBackward()` and `skipBackward(10)` moved the same
+video from 1:00 to 0:50. Both forward variants returned it to 1:00 without resuming.
+During playback, `skipBackward()` replayed about ten seconds and playback continued.
+The earlier tvOS 26.6 case where Plex acknowledged a backward skip without moving
+did not recur. Next and previous were not tested in this session.
+
+No `_iMC` media-control event arrived during the test. Media and volume availability
+remained `unknown` even though the observed playback commands worked. No volume
+commands were sent. In an earlier AirPods test, one acknowledged `volumeDown()`
+**increased** perceived volume. Do not use repeated decrements as a safety limit
+or rely on a cached level to confirm the direction.
 
 ## Media results, state and runtime availability
 
