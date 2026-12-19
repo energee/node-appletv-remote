@@ -239,10 +239,11 @@ export class RaopStream {
    * Resolves after the silence latency tail and bounded best-effort teardown.
    */
   async stream(pcm: RaopPcmSource, options: RaopStreamOptions = {}): Promise<void> {
-    if (options.password !== undefined && (typeof options.password !== 'string' || options.password.length === 0)) throw new Error('RAOP password must be a non-empty string');
-    if (this.profile === 'airplay2' && options.password !== undefined) throw new Error('RAOP password is only supported by legacy receivers');
+    const { password } = options;
+    if (password !== undefined && (typeof password !== 'string' || password.length === 0)) throw new Error('RAOP password must be a non-empty string');
+    if (this.profile === 'airplay2' && password !== undefined) throw new Error('RAOP password is only supported by legacy receivers');
     if (this.profile === 'airplay2' && this.requiresPassword) throw new Error('Unsupported AirPlay 2 RAOP receiver: password authentication is not supported');
-    if (this.requiresPassword && options.password === undefined) throw new Error('RAOP receiver requires a password');
+    if (this.requiresPassword && password === undefined) throw new Error('RAOP receiver requires a password');
     if (Buffer.isBuffer(pcm) ? pcm.length === 0 || pcm.length % 4 : !pcm || typeof pcm[Symbol.asyncIterator] !== 'function') throw new Error('Expected non-empty complete PCM16 stereo frames or an async Buffer source');
     if (options.volume !== undefined) this.volumeBody(options.volume);
     if (options.metadata) {
@@ -382,7 +383,7 @@ export class RaopStream {
         serverPort = airplay2.serverPort; controlPort = airplay2.controlPort;
       } else {
         const sdp = `v=0\r\no=iTunes ${this.ssrc} 0 IN IP4 ${client.socket.localAddress}\r\ns=iTunes\r\nc=IN IP4 ${this.address}\r\nt=0 0\r\nm=audio 0 RTP/AVP 96\r\na=rtpmap:96 L16/44100/2\r\na=fmtp:96 352 0 16 40 10 14 2 255 0 0 44100\r\n`;
-        if (this.requiresPassword) await client.requestLegacyAnnounce({ 'Content-Type': 'application/sdp' }, Buffer.from(sdp), options.password!, controller.signal);
+        if (password !== undefined) await client.requestLegacyAnnounce({ 'Content-Type': 'application/sdp' }, Buffer.from(sdp), password, controller.signal);
         else await client.request('ANNOUNCE', { 'Content-Type': 'application/sdp' }, Buffer.from(sdp), controller.signal);
         const setup = await client.request('SETUP', { Transport: `RTP/AVP/UDP;unicast;interleaved=0-1;mode=record;control_port=${control.address().port};timing_port=${timing.address().port}` }, undefined, controller.signal);
         const session = setup.headers.session?.split(';')[0];

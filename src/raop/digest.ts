@@ -71,6 +71,7 @@ function parseParameters(input: string): Map<string, string> {
     } else {
       const valueStart = offset;
       while (/[!#$%&'*+\-.^_`|~0-9A-Za-z]/.test(input[offset] ?? '')) offset++;
+      if (offset === valueStart) throw new Error('Malformed RAOP Digest challenge');
       value = input.slice(valueStart, offset);
     }
     if (!safe(value) || parameters.has(name)) throw new Error('Malformed RAOP Digest challenge');
