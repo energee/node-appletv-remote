@@ -9,6 +9,7 @@ import { isIPv4, type Socket } from 'node:net';
 import { createSocket, type Socket as DatagramSocket } from 'node:dgram';
 import { randomBytes } from 'node:crypto';
 import { Readable } from 'node:stream';
+import { EventEmitter } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { audioPacket, sealAudioPacket, timingReply, syncPacket, PacketHistory, FRAMES_PER_PACKET, SAMPLE_RATE, PACKET_BYTES } from './packets.js';
 import { legacyDigestAuthorization, parseLegacyDigestChallenge } from './digest.js';
@@ -29,6 +30,13 @@ export interface RaopMetadata {
   /** JPEG artwork, at most 1 MiB. */
   artwork?: Buffer;
 }
+/** Sender source progress, not receiver-confirmed audible playback. Idle snapshots contain no track data. */
+export type RaopNowPlayingSnapshot = Readonly<
+  { state: 'idle' } |
+  { state: 'active'; title?: string; artist?: string; album?: string; position: number; duration?: number }
+>;
+const IDLE_NOW_PLAYING: RaopNowPlayingSnapshot = Object.freeze({ state: 'idle' });
+
 export interface RaopStreamOptions {
   /** Cancellation interrupts source reads, setup or playback and performs bounded teardown. */
   signal?: AbortSignal;
@@ -185,7 +193,14 @@ function validHAPCredentials(credentials: HAPCredentials): boolean {
 
 
 /** Explicit endpoint plus _raop._tcp TXT capabilities; no discovery or credential access. */
-export class RaopStream {
+export class RaopStream extends EventEmitter<{ nowPlaying: [snapshot: RaopNowPlayingSnapshot] }> {
+  private snapshot: RaopNowPlayingSnapshot = IDLE_NOW_PLAYING;
+  /** Immutable sender state. Changes emit `nowPlaying`; padding and drain never advance position. */
+  get nowPlaying(): RaopNowPlayingSnapshot { return this.snapshot; }
+  private publish(snapshot: RaopNowPlayingSnapshot): void {
+    this.snapshot = Object.freeze(snapshot);
+    this.emit('nowPlaying', this.snapshot);
+  }
   /** `airplay2` when features bit 38 (unified media control) or 48 (CoreUtils pairing) is set, else `legacy`. */
   readonly profile: 'legacy' | 'airplay2';
   /** Transient pairing is allowed only when system pairing (43) or CoreUtils pairing (48) is advertised. */
@@ -205,6 +220,7 @@ export class RaopStream {
   private timestamp = 66150;
   private readonly ssrc = randomBytes(4).readUInt32BE();
   constructor(private address: string, private port: number, txt: Readonly<Record<string, string>>) {
+    super();
     if (!isIPv4(address) || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Expected IPv4 RAOP address and valid port');
     const has = (name: string, value: string) => txt[name]?.split(',').map(item => item.trim()).includes(value);
     this.textMetadata = !!has('md', '0');
@@ -418,6 +434,7 @@ export class RaopStream {
       if (this.profile === 'legacy' && record.headers['audio-latency'] !== undefined && record.headers['audio-latency'] !== '66150') throw new Error('Unsupported RAOP audio latency');
       await client.request('FLUSH', headers, undefined, controller.signal);
       this.active = true;
+      this.publish({ state: 'active', position: 0, ...(options.duration === undefined ? {} : { duration: options.duration }) });
       if (options.volume !== undefined) await this.setVolume(options.volume);
       if (options.metadata && (options.metadata.title !== undefined || options.metadata.artist !== undefined || options.metadata.album !== undefined)) {
         await this.setMetadata({ title: options.metadata.title, artist: options.metadata.artist, album: options.metadata.album });
@@ -443,6 +460,7 @@ export class RaopStream {
         firstSync = false;
       };
       sync(); syncTimer = setInterval(sync, 1000);
+      let contentFrames = 0;
       let tail = Math.ceil(66150 / FRAMES_PER_PACKET);
       let counter = 0n; // AirPlay 2 per-stream nonce counter, one value per audio packet.
       while (payload || tail > 0) {
@@ -456,7 +474,11 @@ export class RaopStream {
         const packet = airplay2 ? sealAudioPacket(plain, airplay2.audioKey, counter++) : plain;
         await new Promise<void>((resolve, reject) => audio.send(packet, serverPort, this.address, error => error ? reject(error) : resolve()));
         history.add(packet); this.sequence = (this.sequence + 1) & 0xffff; this.timestamp = (this.timestamp + FRAMES_PER_PACKET) >>> 0; sentFrames += FRAMES_PER_PACKET;
-        if (payload) payload = await readPacket(); else tail--;
+        if (payload) {
+          contentFrames += payload.length / 4;
+          if (this.snapshot.state === 'active') this.publish({ ...this.snapshot, position: contentFrames / SAMPLE_RATE });
+          payload = await readPacket();
+        } else tail--;
       }
       await delay(Math.max(0, start + sentFrames / SAMPLE_RATE * 1000 - performance.now()), undefined, { signal: controller.signal });
     } catch (error) {
@@ -486,6 +508,7 @@ export class RaopStream {
       airplay2?.events.destroy(); airplay2?.audioKey.fill(0);
       for (const socket of sockets) { try { socket.close(); } catch { /* Bind may have failed before the socket opened. */ } }
       this.cancellation = undefined;
+      if (this.snapshot.state !== 'idle') this.publish(IDLE_NOW_PLAYING);
     }
   }
   private volumeBody(volume: number): Buffer {
@@ -530,10 +553,21 @@ export class RaopStream {
   async setMetadata(metadata: RaopMetadata): Promise<void> {
     const body = this.metadataBody(metadata);
     const artwork = metadata.artwork === undefined ? undefined : this.artworkBody(metadata.artwork);
+    const text = {
+      ...(metadata.title === undefined ? {} : { title: metadata.title }),
+      ...(metadata.artist === undefined ? {} : { artist: metadata.artist }),
+      ...(metadata.album === undefined ? {} : { album: metadata.album }),
+    };
     if (!this.active || !this.client) throw new Error('No active RAOP stream');
     const headers = { Session: this.session!, 'RTP-Info': `seq=${this.sequence};rtptime=${this.timestamp}` };
     if (body.length) await this.client.request('SET_PARAMETER', { ...headers, 'Content-Type': 'application/x-dmap-tagged' }, body, this.cancellation!.signal);
     if (artwork !== undefined) await this.setArtwork(artwork, headers);
+    const snapshot = this.snapshot;
+    if (snapshot.state === 'active' && (
+      (text.title !== undefined && text.title !== snapshot.title) ||
+      (text.artist !== undefined && text.artist !== snapshot.artist) ||
+      (text.album !== undefined && text.album !== snapshot.album)
+    )) this.publish({ ...snapshot, ...text });
   }
   private async setArtwork(artwork: Buffer, headers?: Record<string, string>): Promise<void> {
     const body = this.artworkBody(artwork);

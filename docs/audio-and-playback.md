@@ -355,6 +355,26 @@ negotiates ANNOUNCE/SETUP/RECORD/FLUSH, requires UDP unicast receiver ports, and
 uses a fixed 66,150-frame latency (1.5 seconds). For legacy receivers other returned
 `Audio-Latency` values are rejected rather than silently assumed compatible.
 
+**Sender now-playing.** `sender.nowPlaying` is an immutable snapshot, initially
+`{ state: 'idle' }`. Subscribe with `sender.on('nowPlaying', snapshot => …)`.
+Active snapshots contain `position` in seconds and available `title`, `album`,
+`artist`, and explicitly supplied `duration`. Successful `setMetadata` calls merge
+provided text fields; omitted fields retain their values. Artwork is not retained
+in snapshots. State becomes active after RECORD/FLUSH, before audio starts, and
+returns to an empty idle snapshot after EOF/drain, cancellation, or failure cleanup.
+Unsubscribe with `off`; retaining an old snapshot is safe.
+
+Position advances by the actual content frames in each successfully sent paced
+audio packet (normally 352 frames, about 8 ms), not elapsed wall time or bytes read
+ahead. Short final packets count only their content; packet padding and the
+1.5-second silence drain tail do not count. Unknown duration remains absent rather
+than being guessed; explicit duration is advisory and does not clamp source
+progress. During source stalls position freezes. This is **source progress**, not
+confirmed audible output: receiver latency, network loss, receiver buffering and
+resynchronization can delay or interrupt what listeners hear. Active state during
+drain means buffered audio may still be playing, not that receipt or audibility
+has been acknowledged. Each one-shot instance starts idle without previous track data.
+
 **WAV input.** `wavPcm(readable)` reads a RIFF/WAVE file and yields its `data` payload
 as a `RaopPcmSource` (Buffers of at most 65,536 bytes). Only PCM16 (format 1) stereo
 44.1 kHz WAV is accepted; any other `fmt ` throws

@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { airplay2Receiver, closedPort } from './airplay2-receiver.js';
 import { legacyPairReceiver } from '../../auth/__tests__/legacy-pair-receiver.js';
 import { LegacyPairSetup } from '../../auth/legacy-pair-setup.js';
+import type { RaopNowPlayingSnapshot } from '../stream.js';
 
 const observed = vi.hoisted(() => ({ sockets: [] as import('node:dgram').Socket[] }));
 const controlledClock = vi.hoisted(() => ({ now: undefined as number | undefined }));
@@ -172,6 +173,70 @@ async function receiver(mode = 'normal') {
 const txt = { cn: '0', et: '0', sr: '44100', ss: '16', ch: '2', tp: 'UDP', pw: 'false', md: '0' };
 
 describe('legacy RAOP streaming', () => {
+  it.each([undefined, 0, 0.5])('publishes immutable short-track progress without padding or drain for duration %s', async duration => {
+    const { RaopStream } = await load(); const peer = await receiver();
+    const stream = new RaopStream('127.0.0.1', peer.port, { ...txt, md: '0,2' });
+    const snapshots: RaopNowPlayingSnapshot[] = [];
+    const idle = stream.nowPlaying;
+    stream.on('nowPlaying', snapshot => snapshots.push(snapshot));
+    useControlledClock();
+    await stream.stream(Buffer.alloc(4), { metadata: { title: 'Short', artist: 'Artist', album: 'Album' }, duration });
+    const active = snapshots.filter(snapshot => snapshot.state === 'active');
+    expect(active.at(-1)).toEqual({
+      state: 'active', position: 1 / 44100, title: 'Short', artist: 'Artist', album: 'Album',
+      ...(duration === undefined ? {} : { duration }),
+    });
+    expect(active.map(snapshot => snapshot.position)).toEqual([0, 0, 1 / 44100]);
+    expect(snapshots.every(Object.isFrozen)).toBe(true);
+    expect(idle).toEqual({ state: 'idle' });
+    expect(snapshots.at(-1)).toEqual({ state: 'idle' });
+    expect(stream.nowPlaying).toEqual({ state: 'idle' });
+    expect(new RaopStream('127.0.0.1', peer.port, txt).nowPlaying).toEqual({ state: 'idle' });
+  });
+
+  it.each(['eof', 'abort', 'failure'])('freezes source progress during stalls, merges metadata and clears state after %s', async exit => {
+    const { RaopStream } = await load(); const peer = await receiver();
+    const stream = new RaopStream('127.0.0.1', peer.port, txt);
+    const cancellation = new AbortController();
+    let release!: (value: IteratorResult<Buffer>) => void;
+    let rejectRead!: (error: Error) => void;
+    const source = {
+      [Symbol.asyncIterator]() {
+        let first = true;
+        return {
+          next: () => {
+            if (first) { first = false; return Promise.resolve({ done: false, value: Buffer.alloc(1408) }); }
+            return new Promise<IteratorResult<Buffer>>((resolve, reject) => { release = resolve; rejectRead = reject; });
+          },
+          return: vi.fn(async () => ({ done: true as const, value: undefined })),
+        };
+      },
+    };
+    useControlledClock();
+    const playing = stream.stream(source, { signal: cancellation.signal, metadata: { title: 'First', artist: 'Artist' } });
+    const settled = playing.then(() => undefined, error => error);
+    try {
+      await waitForIo(() => release !== undefined);
+      const before = stream.nowPlaying;
+      expect(before).toEqual({ state: 'active', position: 352 / 44100, title: 'First', artist: 'Artist' });
+      controlledClock.now! += 2000;
+      expect(stream.nowPlaying).toBe(before);
+      await stream.setMetadata({ title: 'Next', album: 'New album' });
+      expect(stream.nowPlaying).toEqual({ state: 'active', position: 352 / 44100, title: 'Next', artist: 'Artist', album: 'New album' });
+      expect(before).toMatchObject({ title: 'First' });
+      const after = stream.nowPlaying;
+      await stream.setMetadata({ title: 'Next' });
+      expect(stream.nowPlaying).toBe(after);
+      if (exit === 'eof') release({ done: true, value: undefined });
+      else if (exit === 'abort') cancellation.abort(new Error('Stopped'));
+      else rejectRead(new Error('Producer failed'));
+      const result = await settled;
+      if (exit === 'eof') expect(result).toBeUndefined();
+      else expect(result).toEqual(new Error(exit === 'abort' ? 'Stopped' : 'Producer failed'));
+      expect(stream.nowPlaying).toEqual({ state: 'idle' });
+    } finally { cancellation.abort(); await settled; }
+  });
+
   it('negotiates L16, emits paced audio and latency tail, timing/resends, metadata and volume, then tears down', async () => {
     const module = await load(); expect(module?.RaopStream).toBeTypeOf('function');
     const peer = await receiver();
