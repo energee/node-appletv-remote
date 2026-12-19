@@ -89,11 +89,16 @@ describe('explicit artwork URL policy', () => {
     const controller = new AbortController();
     const pending = downloadArtwork(url, policy, controller.signal);
     controller.abort(); await expect(pending).rejects.toThrow('aborted');
-    // Platform integration: AbortSignal.timeout uses native timers, not Vitest's fake clock.
-    // Keep the loop alive because that native deadline timer is intentionally unref'ed.
-    const keepAlive = setTimeout(() => {}, 100);
-    try { await expect(downloadArtwork(url, { ...policy, timeoutMs: 5 }, signal)).rejects.toThrow('aborted'); }
-    finally { clearTimeout(keepAlive); }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const timeout = downloadArtwork(url, { ...policy, timeoutMs: 5 }, signal);
+    const rejected = expect(timeout).rejects.toThrow('aborted');
+    vi.advanceTimersByTime(4);
+    expect((sentOptions.signal as AbortSignal).aborted).toBe(false);
+    vi.advanceTimersByTime(1);
+    await rejected;
+    hang = false;
+    expect(await downloadArtwork(url, policy, signal)).toEqual(png);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('requires opt-in for fallback and reapplies each caller policy without caching downloaded bytes', async () => {

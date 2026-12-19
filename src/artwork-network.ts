@@ -45,8 +45,8 @@ export async function downloadArtwork(rawURL: string, policy: RemoteArtworkPolic
   // Literal addresses bypass Node's lookup callback, so validate them here too.
   if (isIP(url.hostname.replace(/^\[|\]$/g, '')) && !publicIPv4(url.hostname)) throw new Error('Artwork destination is not public IPv4');
   const maxBytes = policy.maxBytes ?? 4 * 1024 * 1024;
-  const deadline = AbortSignal.timeout(policy.timeoutMs ?? 5000);
-  const combined = AbortSignal.any([signal, deadline]);
+  const deadline = new AbortController();
+  const combined = AbortSignal.any([signal, deadline.signal]);
   // Node 20 does not provide Promise.withResolvers.
   let resolve!: (bytes: Buffer) => void;
   let reject!: (error: Error) => void;
@@ -93,6 +93,12 @@ export async function downloadArtwork(rawURL: string, policy: RemoteArtworkPolic
       response.on('end', () => resolve(Buffer.concat(chunks, bytes)));
     });
   req.on('error', reject);
-  req.end();
-  return promise;
+  // Keep the deadline alive even when DNS or the remote body stops making progress.
+  const timer = setTimeout(() => deadline.abort(), policy.timeoutMs ?? 5000);
+  try {
+    req.end();
+    return await promise;
+  } finally {
+    clearTimeout(timer);
+  }
 }
