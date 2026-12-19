@@ -1323,7 +1323,7 @@ export async function main(argv: string[], jsonInternal = false, context?: JsonO
     if (Array.isArray(result)) {
       for (const item of result) console.log(`${'bundleId' in item ? item.bundleId : item.id}\t${item.name}`);
     } else if (result !== undefined) console.log(result);
-  }, selectedOperation === 'getText');
+  }, cmd === 'text' && args[0] !== 'focus');
 }
 
 // Importing the CLI for tests does not execute commands or touch stored credentials.

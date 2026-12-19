@@ -159,6 +159,7 @@ describe('CLI operations', () => {
     vi.mocked(AppleTV.prototype.connectCompanion).mockRejectedValue(new Error('private field contents'));
     await expect(run(['text', 'get'])).rejects.toThrow(/^Operation failed$/);
     expect(console.error).not.toHaveBeenCalledWith(expect.stringContaining('private field contents'));
+    expect(AppleTV.prototype.close).toHaveBeenCalledOnce();
   });
   it('does not expose private text that resembles a JSON-mode diagnostic', async () => {
     vi.spyOn(AppleTV.prototype, 'getText').mockRejectedValue(new Error('Unsupported in JSON mode: private field contents'));
@@ -175,6 +176,15 @@ describe('CLI operations', () => {
     await run(['command', 'page_down']);
     expect(AppleTV.prototype.pageDown).toHaveBeenCalledTimes(2);
     expect(AppleTV.prototype.close).toHaveBeenCalledTimes(2);
+  });
+  it('does not print private transport errors from a chain containing only a text edit', async () => {
+    vi.spyOn(AppleTV.prototype, 'setText').mockImplementation(async function (this: AppleTV) {
+      this.emit('companionError', new Error('private edit'));
+      throw new Error('private edit');
+    });
+    await expect(run(['chain', JSON.stringify([['text', 'set', 'private edit']])])).rejects.toThrow('Chain failed at index 0');
+    expect(console.error).not.toHaveBeenCalledWith(expect.stringContaining('private edit'));
+    expect(AppleTV.prototype.close).toHaveBeenCalledOnce();
   });
   it('runs human chains without changing one-shot stdout conventions', async () => {
     vi.spyOn(AppleTV.prototype, 'stop').mockResolvedValue(undefined);
