@@ -98,13 +98,17 @@ describe('setupAirPlay2Audio', () => {
 
   it.each([
     ['a malformed M2', { transientM2: Buffer.from([TlvTag.SeqNo]) }, 1],
+    ['a zero SRP public key', { transientM2: tlvEncode({
+      [TlvTag.SeqNo]: Buffer.from([2]), [TlvTag.Salt]: Buffer.alloc(16, 1), [TlvTag.PublicKey]: Buffer.alloc(384),
+    }) }, 1],
+    ['a malformed M4', { transientM4: Buffer.from([TlvTag.Proof, 64, 0]) }, 2],
     ['an M2 error', { transientM2: tlvEncode({ [TlvTag.SeqNo]: Buffer.from([2]), [TlvTag.Error]: Buffer.from([2]) }) }, 1],
     ['a bad M4 proof', { transientM4: tlvEncode({ [TlvTag.SeqNo]: Buffer.from([4]), [TlvTag.Proof]: Buffer.alloc(64) }) }, 2],
   ])('rejects transient pairing on %s before encrypted SETUP', async (_name, options, pairSetupRequests) => {
     const { receiver, client } = await connect(options);
     await expect(setupAirPlay2Audio(client, '127.0.0.1', undefined, 1234567, ports, new AbortController().signal)).rejects.toBeInstanceOf(Error);
     expect(receiver.requests.filter(request => request.uri === '/pair-setup')).toHaveLength(pairSetupRequests);
-    expect(receiver.requests.some(request => request.method === 'SETUP' && request.encrypted)).toBe(false);
+    expect(receiver.requests.some(request => request.method === 'SETUP')).toBe(false);
   });
 
   it('cleans up transient setup when setup is aborted', async () => {
