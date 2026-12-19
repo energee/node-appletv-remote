@@ -1,7 +1,7 @@
 /** Routing decisions, no-replay errors and provider lifecycle, independent of physical hardware. */
 import type { EventEmitter } from 'node:events';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { DeviceSession } from '../session.js';
+import { DeviceSession, SESSION_OPERATIONS } from '../session.js';
 import { MRPMessage, MessageType } from '../mrp/messages.js';
 import { Key, PowerState } from '../appletv.js';
 import type { DiscoveredDeviceInfo } from '../discovery.js';
@@ -166,6 +166,50 @@ describe('operation policy', () => {
     expect(() => new DeviceSession({ ...device, model: 'AppleTV3,2' }, { credentials: { airplay: keys }, transports: { airplay: {} } })).toThrow('No eligible airplay endpoint');
     expect(() => new DeviceSession(device, { credentials, preferences: { requestArtwork: 'companion' } })).toThrow('not implemented');
     expect(state.mrp).toEqual([]); expect(state.companion).toEqual([]);
+  });
+});
+
+describe('enumerable runtime features', () => {
+  it('enumerates partial-session controls, metadata and inputs without probing', async () => {
+    const session = new DeviceSession(device, { credentials: { companion: keys } });
+    expect(session.featureSnapshot().appList).toEqual({ availability: 'unavailable', provider: 'companion' });
+    expect(state.companion).toEqual([]);
+    await session.connect();
+    try {
+      const count = state.companion[0].requests.length;
+      const snapshot = session.featureSnapshot();
+      expect(Object.keys(snapshot)).toEqual(SESSION_OPERATIONS);
+      expect(snapshot.appList).toEqual({ availability: 'unknown', provider: 'companion' });
+      expect(snapshot.requestArtwork).toEqual({ availability: 'unsupported' });
+      expect(snapshot.getText.provider).toBe('companion');
+      expect(snapshot.touchAction.provider).toBe('companion');
+      for (const operation of SESSION_OPERATIONS) expect(snapshot[operation].availability).toBe(session.featureAvailability(operation));
+      expect(state.companion[0].requests).toHaveLength(count);
+    } finally { await session.close(); }
+  });
+
+  it('tracks conflicting evidence, strict routes, loss and stale events', async () => {
+    const session = new DeviceSession(device, { credentials: { airplay: keys, companion: keys }, preferences: { stop: 'airplay' } });
+    await session.connect();
+    const changes = vi.fn();
+    session.on('featureAvailability', changes);
+    const before = session.featureSnapshot();
+    state.mrp[0].emit('mrp-message', { type: MessageType.SetState, '.setStateMessage': {
+      supportedCommands: { supportedCommands: [{ command: 1, enabled: true }, { command: 2, enabled: false }] },
+    } });
+    expect(changes).toHaveBeenCalled();
+    expect(session.featureSnapshot().play).toEqual({ availability: 'supported', provider: 'airplay' });
+    expect(session.featureSnapshot().pause).toEqual({ availability: 'unknown', provider: 'companion' });
+    expect(session.featureSnapshot().stop).toEqual({ availability: 'unsupported', provider: 'airplay' });
+    expect(before.play.availability).toBe('unknown');
+    state.mrp[0].emit('close');
+    expect(session.featureSnapshot().stop).toEqual({ availability: 'unavailable', provider: 'airplay' });
+    const count = changes.mock.calls.length;
+    state.mrp[0].emit('mrp-message', { type: MessageType.SetState, '.setStateMessage': { supportedCommands: { supportedCommands: [] } } });
+    expect(changes).toHaveBeenCalledTimes(count);
+    for (const operation of SESSION_OPERATIONS) expect(session.featureSnapshot()[operation].availability).toBe(session.featureAvailability(operation));
+    await session.close();
+    expect(session.featureSnapshot().play.availability).toBe('unavailable');
   });
 });
 

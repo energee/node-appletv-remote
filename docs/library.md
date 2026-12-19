@@ -195,6 +195,21 @@ required; required setup failure closes the whole attempt, while optional failur
 `connection: failed` and `transportError`. `operations: ['getNowPlaying']` limits setup to
 providers selected for those operations, as used by one-shot CLI commands.
 
+`session.featureSnapshot()` returns a typed record keyed by every exported `SESSION_OPERATIONS`
+name, including controls, now-playing/queue/artwork reads, text/focus, touch, apps, accounts,
+power and output routing. Each entry has `availability` and, where configured, `provider`.
+It uses the same routing and evidence as `featureAvailability(operation)` without opening
+sockets or probing actions. `supported` means positive runtime evidence; `unknown` means an
+implemented operation lacks evidence; `unavailable` means configured but not currently usable;
+`unsupported` means no configured implementation or all ready candidates explicitly reject support.
+An unknown feature may work; an implemented metadata or input API is not automatically supported.
+
+The provider is the currently selected route, or the first configured candidate when none is
+usable; it does not promise dispatch success. Unconfigured implementations have no provider.
+Snapshots describe only the current session (including `operations` setup limits), not every
+service the device might offer. Each call returns detached data. Re-read on `featureAvailability`
+or `connection` events; capability updates, transport loss and close invalidate earlier evidence.
+
 There is one authoritative source per normalized state event, independent of action availability.
 Setup state is coalesced until that source is ready. Loss invalidates its cached state and
 availability; later calls may choose another already-ready provider. DMAP terminal authentication

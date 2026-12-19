@@ -37,6 +37,16 @@ const DMAP_OPERATIONS = [
   'setShuffle', 'setRepeat', 'getNowPlaying', 'requestArtwork',
 ] as const;
 export type SessionOperation = typeof MRP_OPERATIONS[number] | typeof COMPANION_OPERATIONS[number];
+/** Stable, exhaustive operation names, including metadata, text and low-level input APIs. */
+export const SESSION_OPERATIONS: readonly SessionOperation[] = Object.freeze([...new Set<SessionOperation>([
+  ...MRP_OPERATIONS, ...COMPANION_OPERATIONS, ...DMAP_OPERATIONS,
+])]);
+export interface SessionFeature {
+  availability: FeatureAvailability;
+  /** Selected provider, or first configured candidate when none is currently usable. */
+  provider?: ControlProtocol;
+}
+export type SessionFeatureSnapshot = Readonly<Record<SessionOperation, Readonly<SessionFeature>>>;
 type OperationMethod<K extends SessionOperation> = AppleTV[K] extends (...args: infer A) => infer R ? (...args: A) => R : never;
 
 /** Public key-to-operation policy, shared by interactive and one-shot consumers. */
@@ -185,6 +195,7 @@ export class DeviceSession extends EventEmitter {
           if (generation !== this.generation || this.providers.get(protocol) !== provider) throw new Error('Session closed during setup');
           provider.ready = true;
           this.emit('connection', { protocol, state: 'ready' } satisfies SessionConnectionEvent);
+          this.emit('featureAvailability');
           if (generation !== this.generation) throw new Error('Session closed during setup');
           for (const [event, value] of Object.entries(provider.pendingState)) {
             if (this.authority(STATE_OPERATIONS[event]) === provider) this.publish(event, value);
@@ -200,6 +211,7 @@ export class DeviceSession extends EventEmitter {
           if (provider.required) throw cause;
           const error = cause instanceof Error ? cause : new Error('Transport setup failed');
           this.emit('connection', { protocol, state: 'failed', error } satisfies SessionConnectionEvent);
+          this.emit('featureAvailability');
           this.emit('transportError', { protocol, error });
         }
       }
@@ -255,6 +267,7 @@ export class DeviceSession extends EventEmitter {
       if (!provider.ready) provider.pendingState[event] = args[0];
       else if (this.authority(operation)?.protocol === protocol) this.publish(event, args[0]);
     });
+    listen('supportedCommands', () => { if (current()) this.emit('featureAvailability'); });
     for (const event of ['message', 'companionEvent', 'featureAvailability']) listen(event, (...args) => {
       if (current()) this.emit(event, ...args);
     });
@@ -297,6 +310,21 @@ export class DeviceSession extends EventEmitter {
       const candidate = this.providers.get(protocol);
       return candidate?.ready && this.availability(candidate, operation) === 'unsupported';
     }) ? 'unsupported' : 'unavailable';
+  }
+
+  /**
+   * Current-session evidence only; never connects, polls or dispatches commands.
+   * Includes every operation, even when no configured provider implements it.
+   */
+  featureSnapshot(): SessionFeatureSnapshot {
+    return Object.fromEntries(SESSION_OPERATIONS.map(operation => {
+      const provider = this.select(operation, false)?.protocol ??
+        this.candidates(operation).find(protocol => this.configured.includes(protocol));
+      return [operation, {
+        availability: this.featureAvailability(operation),
+        ...(provider ? { provider } : {}),
+      }];
+    })) as SessionFeatureSnapshot;
   }
 
   private select(operation: SessionOperation, required = true): Provider | undefined {
@@ -359,6 +387,7 @@ export class DeviceSession extends EventEmitter {
     const providers = [...this.providers.values()];
     this.providers.clear();
     for (const provider of providers) provider.detach();
+    this.emit('featureAvailability');
     this.closePromise = (async () => {
       await Promise.all(providers.map(async provider => {
         const wasReady = provider.ready;
