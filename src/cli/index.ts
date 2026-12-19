@@ -7,6 +7,7 @@
  */
 import { scan, normalizeTxt, type DiscoveredDeviceInfo } from '../discovery.js';
 import { parseTargets } from '../targeted-mdns.js';
+import { deviceInfoData, formatDeviceInfo, selectInfoDevice } from './info.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { AppleTV, Key, ShuffleState, RepeatState, contentItems, INPUT_ACTIONS } from '../appletv.js';
 import { MediaSubType, MediaType, PlaybackState } from '../now-playing-info.js';
@@ -703,6 +704,7 @@ function help(): void {
   atv watch [device]                Stream normalized state until interrupted
   atv remote | state | queue | messages | keyboard | companion-test [device]
   atv artwork [device] [output.jpg]
+  atv info [device]                 Normalized discovery details; never connects or pairs
   atv help | --help | -h
 
 Remote keys (provider-dependent): ${COMMAND_NAMES.join(', ')}
@@ -1137,6 +1139,15 @@ export async function main(argv: string[], jsonInternal = false, context?: JsonO
   }
   const [cmd, ...args] = argv;
   if (!cmd || ['help', '--help', '-h'].includes(cmd)) { help(); return; }
+  if (cmd === 'info') {
+    argumentsFor(args, 0, 'info [device]');
+    if (args[0]?.startsWith('--')) throw new Error('Usage: atv info [device]');
+    const selected = selectInfoDevice(await scan({ timeout: 5000, signal: context?.signal }), args[0]);
+    const data = deviceInfoData(selected);
+    if (jsonInternal) return { data: { ...data }, deviceId: selected.deviceId };
+    console.log(formatDeviceInfo(data));
+    return;
+  }
   let selectedOperation: SessionOperation;
   // Queries get a reply; every other operation ends with an unacknowledged send (HID key, `_tiC`, ...).
   let acknowledged = false;

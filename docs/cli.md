@@ -4,6 +4,7 @@ Every `atv` command, its arguments, and how it picks a device. `atv --help` prin
 
 ```bash
 atv scan [--host <ip>]...           # also query each known host's mDNS endpoint directly
+atv info [device]                  # normalized discovery information; no credentials required
 atv pair                          # AirPlay pairing (enter the PIN shown on the TV)
 atv companion-pair                # Companion pairing, needed for Companion-only controls/apps/accounts
 
@@ -56,6 +57,27 @@ atv raop-stream 192.168.1.20 https://example.test/track.mp3
 atv raop-stream 192.168.1.20 pcm:https://example.test/track.pcm # explicit remote raw PCM
 atv raop-stream 192.168.1.20 track.flac --device "Family Room" # existing AirPlay HAP pairing
 ```
+## Device information
+
+`atv info [device]` shows friendly/raw model, OS/version/build, hardware/output
+identifiers when known, and each advertised service's endpoint, enabled state,
+pairing policy and password requirement. `atv --json info [device]` uses the usual
+result envelope, with `information`, per-field `sources` and a `services` array.
+Missing metadata is `null` in JSON and `unknown` in human output; a known disabled
+service remains `false`. Unknown pairing/password policy does not mean pairing is
+unnecessary or a password is absent.
+
+Select by exact identifier, alias or name, or an unambiguous substring. With no
+selector, exactly one discovered device is required. This command always scans;
+it does not load credentials, connect, implicitly pair or dump TXT records. Reported
+services are discovery evidence, not a reachability or capability guarantee.
+Authenticated model/build updates require an explicit library `AppleTV.connect()`;
+discovery cannot supply fields the receiver did not advertise. Some builds do not
+include service-policy discovery; these accurately report policy as `unknown`.
+
+Info output intentionally includes local endpoints and device identifiers. Remove
+these before sharing it publicly; use redacted diagnostics for issue reports.
+
 ## JSON Lines mode
 
 Prefix a supported command with `--json` to receive only UTF-8 JSON Lines on stdout. Diagnostics remain on stderr. Every line is one object with `version: 1`, `type` (`result`, `event`, or `error`), `command`, ISO-8601 `timestamp`, optional selected `deviceId`, and a typed `data` object:
