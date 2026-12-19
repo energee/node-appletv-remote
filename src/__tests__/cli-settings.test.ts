@@ -56,6 +56,29 @@ describe('local unpair', () => {
     await main(['unpair', 'Living Room', '--all']);
     expect(io.document.devices[0].credentials).toBeUndefined();
   });
+  it.each(['receiver:7000', '[::1]', 'password=secret', 'bad\\host', '-bad.local'])('rejects malformed endpoint %s before opening storage', async address => {
+    await expect(main(['settings', 'set', 'AA:BB', 'airplay.endpoint.address', address])).rejects.toThrow('Invalid setting value');
+    expect(io.reads).toEqual([]);
+  });
+  it.each(['receiver.local', '192.0.2.2', '2001:db8::1', 'fe80::1%en0', 'télévision.local'])('accepts socket host %s', async address => {
+    await main(['settings', 'set', 'AA:BB', 'airplay.endpoint.address', address]);
+    expect(io.document.devices[0].settings?.airplay?.endpoint?.address).toBe(address);
+  });
+  it('treats a flag-shaped device key as a selector, not storage configuration', async () => {
+    io.document.devices[0].key = '--no-storage';
+    await main(['settings', 'list', '--no-storage']);
+    expect(console.log).toHaveBeenCalledWith('airplay.settleMs\t20\tpersisted');
+  });
+  it('never displays credentials embedded in legacy endpoint hints in human or JSON output', async () => {
+    io.document.devices[0].hints!.address = 'http://user:SECRET@receiver';
+    await expect(main(['settings', 'list', 'AA:BB'])).rejects.toThrow('Invalid setting value');
+    expect(console.log).not.toHaveBeenCalled();
+    const lines: string[] = [];
+    vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: string, callback?: () => void) => { lines.push(String(chunk)); callback?.(); return true; }) as typeof process.stdout.write);
+    await main(['--json', 'settings', 'list', 'AA:BB']);
+    expect(JSON.parse(lines.join('')).type).toBe('error');
+    expect(lines.join('')).not.toContain('SECRET');
+  });
   it('cancels on end-of-input without leaving an unanswered prompt', async () => {
     io.answer = '<EOF>';
     await main(['unpair', 'AA:BB', '--all']);

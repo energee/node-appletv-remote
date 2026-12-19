@@ -222,7 +222,7 @@ async function connectCached(record: DeviceRecord, accepts: (device: DiscoveredD
   const saved = record.hints;
   const endpoint = Object.values(record.settings ?? {}).map(settings => settings.endpoint)
     .find(value => value?.address || value?.companionAddress || value?.mrpAddress || value?.dmapAddress);
-  const address = endpoint?.address ?? endpoint?.companionAddress ?? endpoint?.mrpAddress ?? endpoint?.dmapAddress ?? saved?.address;
+  const address = saved?.address ?? endpoint?.address ?? endpoint?.companionAddress ?? endpoint?.mrpAddress ?? endpoint?.dmapAddress;
   if (address) {
     const cached: DiscoveredDeviceInfo = { ...saved, name: saved?.name ?? record.key,
       deviceId: record.aliases[0] ?? record.key, identifiers: record.aliases,
@@ -727,10 +727,10 @@ async function cmdSettings(args: string[], json: boolean): Promise<JsonCommandRe
   let record = selectStoredDevice(store, selector);
   if (action === 'set') record = setDeviceSetting(store, record.key, key, parsed!);
   if (action === 'reset') record = resetDeviceSetting(store, record.key, key);
+  const settings = effectiveSettings(record, process.env.ATV_SETTLE_MS === undefined ? {} : { settleMs: settleMs() });
   if (action !== 'list') {
     try { await store.save(); } catch { throw new Error('Unable to save configured settings store'); }
   }
-  const settings = effectiveSettings(record, process.env.ATV_SETTLE_MS === undefined ? {} : { settleMs: settleMs() });
   if (json) return { deviceId: record.key, data: { settings } };
   for (const setting of settings) console.log(`${setting.key}\t${setting.value ?? '(discovery)'}\t${setting.source}`);
 }
@@ -1186,20 +1186,23 @@ export async function main(argv: string[], jsonInternal = false, context?: JsonO
     cliStore = undefined;
     selectedStorage = STORAGE_FILE;
     // Global selection applies to every consumer; alternate stores never import default-home secrets.
-    const storageFlags = argv.filter(value => value === '--storage' || value === '--no-storage');
-    if (storageFlags.length > 1) throw new Error('Usage: select --storage <path> or --no-storage once');
-    const storageIndex = argv.findIndex(value => value === '--storage' || value === '--no-storage');
-    if (storageIndex >= 0) {
-      if (argv[storageIndex] === '--no-storage') {
-        selectedStorage = undefined;
-        argv = argv.filter((_, index) => index !== storageIndex);
-      } else {
-        const path = argv[storageIndex + 1];
+    let storageIndex = -1;
+    let storageEnd = -1;
+    for (let index = 0; index < argv.length; index++) {
+      const flag = argv[index];
+      if (flag === '--json') continue;
+      if (flag !== '--storage' && flag !== '--no-storage') break;
+      if (storageIndex >= 0) throw new Error('Usage: select --storage <path> or --no-storage once');
+      storageIndex = index;
+      if (flag === '--no-storage') selectedStorage = undefined;
+      else {
+        const path = argv[++index];
         if (!path?.trim() || path.startsWith('--')) throw new Error('Usage: --storage <path>');
         selectedStorage = path;
-        argv = argv.filter((_, index) => index !== storageIndex && index !== storageIndex + 1);
       }
+      storageEnd = index;
     }
+    if (storageIndex >= 0) argv = argv.filter((_, index) => index < storageIndex || index > storageEnd);
     const jsonIndexes = argv.reduce<number[]>((indexes, value, index) => value === '--json' ? [...indexes, index] : indexes, []);
     if (jsonIndexes.length > 1) {
       const writer = new JsonLineWriter();
