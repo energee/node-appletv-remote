@@ -377,6 +377,21 @@ describe('AirPlay URL playback', () => {
     } finally { playback.close(); await fake.close(); }
   });
 
+  it('rejects overlapping seeks before a second status reply can reorder the targets', async () => {
+    const fake = await receiver({ holdStatus: true });
+    const playback = new Playback('127.0.0.1', fake.port, fake.credentials);
+    try {
+      await playback.playUrl('https://example.org/movie.m3u8');
+      const first = playback.requestSeek(12);
+      await expect(playback.requestSeek(20)).rejects.toThrow(/already in progress/);
+      await vi.waitFor(() => expect(fake.commands.at(-1)?.type).toBe('playbackInfo'));
+      fake.push({ kind: 'response', messageID: fake.commands.at(-1)!.messageID, info: { playbackState: 'paused' } });
+      await first;
+      expect(fake.commands.slice(3).map(c => c.type)).toEqual(['playbackInfo', 'seek']);
+      expect(fake.commands.at(-1)?.time).toMatchObject({ value: 12000 });
+    } finally { playback.close(); await fake.close(); }
+  });
+
   it('does not resume paused media or send invalid or out-of-session seeks', async () => {
     const fake = await receiver({ info: { playbackState: 'paused', rate: 0 } });
     const playback = new Playback('127.0.0.1', fake.port, fake.credentials);

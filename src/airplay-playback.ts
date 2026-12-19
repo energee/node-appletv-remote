@@ -194,7 +194,9 @@ function cmTime(time: unknown): number | undefined {
   return value / timescale;
 }
 
-function mediaTime(seconds: number) {
+interface MediaTime { value: number; timescale: number; flags: number; epoch: number }
+
+function mediaTime(seconds: number): MediaTime {
   const value = Math.round(seconds * 1000);
   if (!Number.isFinite(seconds) || seconds < 0 || !Number.isSafeInteger(value)) {
     throw new Error('Position must be non-negative seconds representable in milliseconds');
@@ -229,6 +231,7 @@ export class AirPlayPlaybackSession {
   private messageId = 0;
   private itemId?: string;
   private seekId = 0;
+  private seeking = false;
   /** playbackInfo requests awaiting their event-channel response, by messageID; close() rejects them. */
   private infoWaiters = new Map<number, { resolve: (info: Record<string, unknown>) => void; reject: (error: Error) => void }>();
   private readonly dacp = randomBytes(8).toString('hex');
@@ -373,13 +376,23 @@ export class AirPlayPlaybackSession {
     const time = mediaTime(position);
     if (this.failure) throw this.failure;
     if (this.closed || !this.itemId) throw new Error('No active playback item');
-    const { state, rate } = await this.getStatus();
-    if (state === 'idle' || this.pushedState === 'stopped') throw new Error('Playback item is not ready to seek');
+    // playbackInfo replies can arrive out of order, even though individual writes are serialized.
+    if (this.seeking) throw new Error('Playback seek already in progress');
+    this.seeking = true;
     try {
-      await this.command({ type: 'seek', time, item: { uuid: this.itemId }, SeekID: ++this.seekId });
+      const { state, rate } = await this.getStatus();
+      if (state === 'idle' || this.pushedState === 'stopped') throw new Error('Playback item is not ready to seek');
+      await this.sendSeek(this.itemId, time, state === 'playing' ? rate : undefined);
+    } finally {
+      this.seeking = false;
+    }
+  }
+
+  private async sendSeek(uuid: string, time: MediaTime, rate?: number): Promise<void> {
+    try {
+      await this.command({ type: 'seek', time, item: { uuid }, SeekID: ++this.seekId });
       // Some receivers stay in loading without the current rate. Never resume a paused item.
-      const latest = this.state;
-      if (state === 'playing' && rate !== undefined && rate > 0 && latest !== 'paused' && latest !== 'stopped') {
+      if (rate !== undefined && rate > 0 && this.pushedState !== 'paused' && this.pushedState !== 'stopped') {
         await this.command({ type: 'setRate', rate: new PlistReal(rate) });
       }
     } catch (error) { this.fail(error as Error); throw error; }

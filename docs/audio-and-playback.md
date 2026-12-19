@@ -85,6 +85,7 @@ to reject boundedly if the receiver never confirms startup.
 `await playback.requestSeek(30)` requests an absolute position in seconds on the
 current playing or paused item. It checks `getStatus()` first, rejects while idle,
 and re-sends a positive playing rate after the seek unless a pause or stop was observed.
+Wait for each seek to finish before requesting another; overlapping seeks reject.
 It neither requeues the URL nor restarts a paused item. Check subsequent `getStatus()`
 positions: HTTP success alone does not mean the playhead moved.
 
