@@ -9,6 +9,7 @@ import { Bonjour, type Service } from 'bonjour-service';
 import { parseTargets, TargetedMdns } from './targeted-mdns.js';
 import type { TargetedService } from './targeted-mdns.js';
 import { isIP } from 'node:net';
+import { advertisedDeviceInfo, type DeviceInfoSnapshot } from './device-info.js';
 
 /** Fields this library reads from an `_airplay._tcp` TXT record. */
 export interface AirPlayTxtRecord {
@@ -43,6 +44,8 @@ export interface DiscoveredDeviceInfo {
   port: number;
   deviceId: string;
   model: string;
+  /** Normalized unauthenticated discovery evidence, with per-field provenance. */
+  deviceInfo?: DeviceInfoSnapshot;
   /** Companion-link port, when a matching `_companion-link._tcp` service was found. */
   companionPort?: number;
   /** Standalone MRP port, independent of the AirPlay tunnel. */
@@ -75,6 +78,7 @@ export class DiscoveredDevice {
   readonly port: number;
   readonly deviceId: string;
   readonly model: string;
+  readonly deviceInfo: DeviceInfoSnapshot;
   companionPort?: number;
   /** Standalone MRP port, independent of the AirPlay tunnel. */
   mrpPort?: number;
@@ -104,6 +108,7 @@ export class DiscoveredDevice {
     this.port = info.port;
     this.deviceId = info.deviceId;
     this.model = info.model;
+    this.deviceInfo = info.deviceInfo ?? advertisedDeviceInfo(info.model, { psi: info.airplayPsi ?? '' });
     this.companionPort = info.companionPort;
     this.mrpPort = info.mrpPort;
     this.mrpEnabled = info.mrpEnabled;
@@ -228,13 +233,15 @@ export async function scan(options: ScanOptions = {}): Promise<DiscoveredDevice[
         const dmapAddress = dmap?.addresses.find(address => primaryAddresses.includes(address));
         const identifiers = [...new Set([airplay, mrp, dmap, companion, raop].flatMap((r) => r?.ids ?? []))];
         const build = Number(mrp?.txt.systembuildversion?.match(/^(\d+)[A-Z]/)?.[1]);
+        const model = airplay?.txt.model ?? companion?.txt.rpmd ?? raop?.txt.am ?? (dmap ? 'Legacy DMAP device' : 'Unknown');
         return new DiscoveredDevice({
           name: primary === raop ? parseRaopName(raop.service.name)!.name :
             primary.txt.ctln ?? primary.txt.name ?? primary.service.name ?? 'Unknown',
           address: primary.addresses[0], port: airplay?.service.port ?? 0,
           deviceId: identifiers[0] ?? primary.service.host ?? primary.service.fqdn ?? primary.service.name,
           identifiers,
-          model: airplay?.txt.model ?? companion?.txt.rpmd ?? raop?.txt.am ?? (dmap ? 'Legacy DMAP device' : 'Unknown'),
+          model,
+          deviceInfo: advertisedDeviceInfo(model, airplay?.txt, mrp?.txt),
           dmapPort: dmapAddress ? dmap?.service.port : undefined, dmapAddress,
           companionPort: companion?.service.port, companionAddress: sharedAddress(companion),
           mrpPort: mrp?.service.port, mrpAddress: sharedAddress(mrp),

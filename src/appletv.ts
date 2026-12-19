@@ -23,6 +23,7 @@ import { readTextSession, rtiClearTextPayload, rtiInputTextPayload } from './com
 import { OpackFloat, type OpackDict, type OpackValue } from './companion/opack.js';
 import type { HAPCredentials } from './auth/types.js';
 import type { DiscoveredDeviceInfo } from './discovery.js';
+import { advertisedDeviceInfo, authenticatedDeviceInfo, deviceInfoSnapshot, type DeviceInfoFields, type DeviceInfoSnapshot } from './device-info.js';
 
 /** Keyboard focus state from an MRP KeyboardMessage, emitted as `keyboard`. */
 export interface KeyboardInfo {
@@ -202,6 +203,12 @@ export class AppleTV extends EventEmitter {
   readonly port: number;
   readonly deviceId: string;
   readonly model: string;
+  private readonly advertisedInfo: DeviceInfoSnapshot;
+  private authenticatedInfo: DeviceInfoFields = {};
+  /** Current metadata snapshot, retaining advertisements until authenticated fields arrive. */
+  get deviceInfo(): DeviceInfoSnapshot {
+    return deviceInfoSnapshot(this.advertisedInfo, this.authenticatedInfo);
+  }
   readonly companionPort?: number;
   readonly mrpPort?: number;
   readonly mrpEnabled?: boolean;
@@ -323,6 +330,7 @@ export class AppleTV extends EventEmitter {
     this.port = info.port;
     this.deviceId = info.deviceId;
     this.model = info.model;
+    this.advertisedInfo = info.deviceInfo ?? advertisedDeviceInfo(info.model, { psi: info.airplayPsi ?? '' });
     this.companionPort = info.companionPort;
     this.mrpPort = info.mrpPort;
     this.mrpEnabled = info.mrpEnabled;
@@ -1226,6 +1234,16 @@ export class AppleTV extends EventEmitter {
       this.emit('volume', undefined);
     }
     this.handleOutputMessage(msg);
+
+    if (msg.type === MessageType.DeviceInfo || msg.type === MessageType.DeviceInfoUpdate) {
+      const info = msg['.deviceInfoMessage'] as Record<string, unknown> | undefined;
+      if (info) {
+        const fields = authenticatedDeviceInfo(info);
+        for (const key of Object.keys(fields) as (keyof DeviceInfoFields)[]) {
+          if (fields[key] !== undefined) Object.assign(this.authenticatedInfo, { [key]: fields[key] });
+        }
+      }
+    }
 
     // DeviceInfo and DeviceInfoUpdate carry logicalDeviceCount: 0 while the Apple TV sleeps, 1 once awake
     // (hardware, tvOS 26.6). A sleeping Apple TV HD rejects every Companion power request, so this is the power source.
