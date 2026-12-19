@@ -1,8 +1,18 @@
 # Plan: remaining RAOP / AirPlay 2 audio work (#22)
 
-Status: historical plan. Task 13 extraction and wire support are implemented in #80. The recorded tvOS 26.6 outcome is accepted-but-not-displayed; this is not a claim that H4's positive display gate or the remaining #22 receiver matrix passed.
+This is a historical plan. For current APIs and supported receiver profiles, see
+[Audio streaming](../audio-and-playback.md#raop-and-airplay-2-audio-experimental-partial-22).
 
-## Where we are
+## Hardware evidence for #22
+
+| Gate | Observed | Still needed |
+| --- | --- | --- |
+| H1 · Apple TV realtime | Audible PCM and volume changes on AppleTV5,3 and AppleTV6,2 running tvOS 26.6. The event channel can close before the TEARDOWN reply. | Do not count audio success as metadata display. |
+| H2 · HomePod | Transient setup and encrypted audio are covered by a loopback receiver. | Audible playback, volume, cancellation and clean teardown on a HomePod or mini (#77). |
+| H3 · Legacy RAOP | Loopback covers PIN verification and L16 transport. | PIN pairing and audible L16 on a compatible legacy receiver. Record password challenges separately (#81). |
+| H4 · Discovery and metadata | Apple TV discovery works. tvOS 26.6 accepted metadata but displayed no text, progress or artwork in the tested realtime sessions. | Verify discovery on the remaining receivers and record actual on-screen results separately from RTSP acknowledgements. |
+
+## Starting point at PR #27
 
 Already on `main` (PR #27, `src/raop/*`, README "Legacy RAOP audio"):
 
@@ -460,10 +470,3 @@ land 2 and 3 before 6 starts.
 - **Security.** Legacy pair-verify authenticates only the client and encrypts nothing; keep the
   trusted-LAN warning in the README. AirPlay 2 keys (`shk`, session keys, seeds) are zeroed on
   teardown where Buffers allow it.
-
-## Needs hardware
-
-H1 (Apple TV 4K, AirPlay 2 realtime), H2 (HomePod, transient pairing), H3 (legacy RAOP
-receiver, PIN pairing and L16), H4 (artwork/progress display, discovery). Tasks 17 and 18 are
-gated on hardware findings. Everything else is verifiable with `tsc` and loopback `vitest`
-tests.
