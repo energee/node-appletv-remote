@@ -92,15 +92,17 @@ Known Apple TV/HomePod identifiers have friendly model names; an unrecognized
 model retains its raw identifier without inventing a generation or OS.
 
 Each field has a `sources` entry: `advertised` or `authenticated`. Discovery
-prefers the AirPlay model, then Companion, then RAOP; OS versions use AirPlay
+prefers the AirPlay model, then Companion, standalone MRP `ModelName`, then RAOP;
+OS versions use AirPlay
 `osvers`, never the AirPlay software `srcvers`. Standalone MRP supplies its
 advertised build. After an authenticated MRP connection, DeviceInfo and its
 updates override only the fields actually supplied (localized model, build,
 and output identifier). Missing updates retain earlier evidence. The snapshot
 is last-observed metadata, not a connectivity or freshness guarantee.
 
-Hardware addresses are accepted only from a valid advertised AirPlay MAC;
-Bluetooth addresses are not relabeled as Ethernet/Wi-Fi. Output identifiers
+Hardware addresses use a valid advertised AirPlay MAC, then standalone MRP
+`MacAddress`, then the RAOP instance MAC. Bluetooth addresses are not relabeled
+as Ethernet/Wi-Fi. Output identifiers
 use advertised `psi`, then authenticated `clusterID` or `deviceUID`. They do not
 replace `deviceId`, advertised aliases, grouping or `airplayPsi`: keep using
 the latter for discovery-based routing. MACs, output IDs and aliases can identify

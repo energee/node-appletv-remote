@@ -233,7 +233,7 @@ export async function scan(options: ScanOptions = {}): Promise<DiscoveredDevice[
         const dmapAddress = dmap?.addresses.find(address => primaryAddresses.includes(address));
         const identifiers = [...new Set([airplay, mrp, dmap, companion, raop].flatMap((r) => r?.ids ?? []))];
         const build = Number(mrp?.txt.systembuildversion?.match(/^(\d+)[A-Z]/)?.[1]);
-        const model = airplay?.txt.model ?? companion?.txt.rpmd ?? raop?.txt.am ?? (dmap ? 'Legacy DMAP device' : 'Unknown');
+        const model = airplay?.txt.model ?? companion?.txt.rpmd ?? mrp?.txt.modelname ?? raop?.txt.am ?? (dmap ? 'Legacy DMAP device' : 'Unknown');
         return new DiscoveredDevice({
           name: primary === raop ? parseRaopName(raop.service.name)!.name :
             primary.txt.ctln ?? primary.txt.name ?? primary.service.name ?? 'Unknown',
@@ -241,7 +241,7 @@ export async function scan(options: ScanOptions = {}): Promise<DiscoveredDevice[
           deviceId: identifiers[0] ?? primary.service.host ?? primary.service.fqdn ?? primary.service.name,
           identifiers,
           model,
-          deviceInfo: advertisedDeviceInfo(model, airplay?.txt, mrp?.txt),
+          deviceInfo: advertisedDeviceInfo(model, airplay?.txt, mrp?.txt, raop?.ids[0]),
           dmapPort: dmapAddress ? dmap?.service.port : undefined, dmapAddress,
           companionPort: companion?.service.port, companionAddress: sharedAddress(companion),
           mrpPort: mrp?.service.port, mrpAddress: sharedAddress(mrp),
