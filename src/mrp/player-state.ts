@@ -92,6 +92,13 @@ export class PlayerState {
     return player?.hasState === true;
   }
 
+  /** Selected queue identity for artwork caching; unknown until a queue is received. */
+  get currentItemIdentifier(): string | undefined {
+    const client = this.activeClient === undefined ? undefined : this.clients.get(this.activeClient);
+    const player = client?.active === null ? undefined : client?.players.get(client.active ?? DEFAULT_PLAYER);
+    return stableIdentifier(player?.items[player.location]?.identifier);
+  }
+
   /** Fresh normalized snapshot without position extrapolation. */
   snapshot(): NowPlayingInfo {
     const client = this.activeClient === undefined ? undefined : this.clients.get(this.activeClient);
