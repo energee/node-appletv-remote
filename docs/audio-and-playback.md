@@ -131,7 +131,10 @@ session accepts one URL, including during concurrent starts. `playUrl` resolves 
 the receiver's HTTP acceptance, not confirmed startup or playback completion.
 
 The separate reverse socket requests `PTTH/1.0` with `X-Apple-Purpose: event` and the
-control connection's session identifier. It acknowledges documented video notices;
+control connection's session identifier. Repeated `X-Apple-Session-ID` headers
+or a different nonzero ID on an event fail the session. A missing or all-zero
+ID is treated as unscoped.
+It acknowledges documented video notices;
 an active session's `stopped` notice closes both sockets after the acknowledgement.
 Status comes from XML `/playback-info`. Frames are limited to 1 MiB, requests time
 out after five seconds, and malformed/framing/connection errors fail the whole
