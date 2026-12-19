@@ -267,7 +267,6 @@ export class DeviceSession extends EventEmitter {
       if (!provider.ready) provider.pendingState[event] = args[0];
       else if (this.authority(operation)?.protocol === protocol) this.publish(event, args[0]);
     });
-    listen('supportedCommands', () => { if (current()) this.emit('featureAvailability'); });
     for (const event of ['message', 'companionEvent', 'featureAvailability']) listen(event, (...args) => {
       if (current()) this.emit(event, ...args);
     });

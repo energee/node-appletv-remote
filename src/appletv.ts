@@ -1178,10 +1178,11 @@ export class AppleTV extends EventEmitter {
   /** Re-emit every Companion event and update Companion-derived observational state. */
   private handleCompanionEvent(event: CompanionEvent, connection: CompanionConnection): void {
     this.emit('companionEvent', event);
+    if (this.companionConnection !== connection) return;
     const content = event.data.get('_c');
     if (event.identifier === 'SystemStatus' || event.identifier === 'TVSystemStatus') {
       const state = powerStateFromStatus(content instanceof Map ? content.get('state') : undefined);
-      if (this.companionConnection) this.recordPowerState(state, this.companionConnection);
+      if (connection) this.recordPowerState(state, connection);
       else this.updatePowerState(state);
     }
     if (event.identifier === '_tiStarted' || event.identifier === '_tiStopped') {
@@ -1228,9 +1229,11 @@ export class AppleTV extends EventEmitter {
 
   /** Emit `message` for every MRP message, plus typed events for the ones this class understands. */
   private handleMRPMessage(msg: Record<string, unknown>): void {
+    const connection = this.connection;
     // Wrap every message and emit
     const wrapped = new Message(msg);
     this.emit('message', wrapped);
+    if (this.connection !== connection) return;
 
     // Handle SetStateMessage (type 4)
     if (msg.type === MessageType.SetState) {
@@ -1275,7 +1278,8 @@ export class AppleTV extends EventEmitter {
       const count = (msg['.deviceInfoMessage'] as Record<string, unknown> | undefined)?.logicalDeviceCount;
       if (typeof count === 'number') {
         const state = count > 0 ? PowerState.On : PowerState.Off;
-        if (this.connection) this.recordPowerState(state, this.connection);
+        if (this.connection !== connection) return;
+        if (connection) this.recordPowerState(state, connection);
         else this.updatePowerState(state);
       }
     }

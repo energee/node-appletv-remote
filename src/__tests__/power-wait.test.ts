@@ -131,6 +131,14 @@ describe.each(['mrp', 'companion'] as const)('%s confirmed power', protocol => {
     await f.tv.close();
   });
 
+  it('does not restore power from an event whose raw listener closes its transport', async () => {
+    const f = await fixture(protocol);
+    f.tv.once(protocol === 'mrp' ? 'message' : 'companionEvent', () => f.connection.emit('close'));
+    f.report(PowerState.On);
+    expect(f.tv.powerState).toBe(PowerState.Unknown);
+    await f.tv.close();
+  });
+
   it('waits for reported sleep without optimistically changing power', async () => {
     const f = await fixture(protocol);
     f.report(PowerState.On);
