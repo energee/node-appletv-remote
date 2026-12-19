@@ -105,26 +105,31 @@ export class ArtworkCache {
       return { ...cached, bytes: Buffer.from(cached.bytes) };
     }
     const initialScope = this.scope;
-    const { promise: cancelled, reject } = Promise.withResolvers<never>();
-    const abort = (): void => reject(signal.reason);
+    // Node 20 does not provide Promise.withResolvers.
+    let abort!: () => void;
+    const cancelled = new Promise<never>((_resolve, reject) => {
+      abort = () => reject(signal.reason);
+    });
     signal.addEventListener('abort', abort, { once: true });
     try {
       const item = await Promise.race([load(width, height), cancelled]);
       signal.throwIfAborted();
       if (initialScope !== undefined && initialScope !== this.scope) throw new Error('Artwork item changed during request');
+      const loadedScope = this.scope;
       if (!item) return null;
       const metadata = item.metadata && typeof item.metadata === 'object' ? item.metadata as Record<string, unknown> : {};
       const data = item.artworkData;
-      let bytes = data instanceof Uint8Array && data.byteLength > 0 && data.byteLength <= 4 * 1024 * 1024 ? Buffer.from(data) : undefined;
+      let bytes: Buffer | undefined = data instanceof Uint8Array && data.byteLength > 0 && data.byteLength <= 4 * 1024 * 1024 ? Buffer.from(data) : undefined;
       let info = bytes ? imageInfo(bytes) : null;
       let source: ArtworkResult['source'] = 'device';
       if (!info && options.remote && typeof metadata.artworkURL === 'string') {
-        bytes = await downloadArtwork(metadata.artworkURL, options.remote, signal);
-        info = imageInfo(bytes);
+        const downloaded = await downloadArtwork(metadata.artworkURL, options.remote, signal);
+        bytes = downloaded;
+        info = imageInfo(downloaded);
         source = 'url';
       }
       signal.throwIfAborted();
-      if (initialScope !== undefined && initialScope !== this.scope) throw new Error('Artwork item changed during request');
+      if (loadedScope !== this.scope) throw new Error('Artwork item changed during request');
       if (!bytes || !info) return null;
       for (const dimension of ['width', 'height'] as const) {
         const value = item[dimension === 'width' ? 'artworkDataWidth' : 'artworkDataHeight'] ?? metadata[dimension === 'width' ? 'artworkDataWidth' : 'artworkDataHeight'];

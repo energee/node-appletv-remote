@@ -43,14 +43,14 @@ beforeEach(() => {
       });
     };
     return req;
-  }) as typeof request);
+  }) as unknown as typeof request);
 });
 afterEach(() => { vi.useRealTimers(); });
 
 describe('explicit artwork URL policy', () => {
   it('downloads only explicitly allowed artwork without forwarding credentials or following redirects', async () => {
     expect(await downloadArtwork(url, policy, signal)).toEqual(png);
-    expect(sentOptions).toMatchObject({ agent: false, family: 4, autoSelectFamily: false, headers: { Accept: 'image/png, image/jpeg, image/gif, image/webp' } });
+    expect(sentOptions).toMatchObject({ agent: false, family: 4, headers: { Accept: 'image/png, image/jpeg, image/gif, image/webp' } });
     expect(Object.keys(sentOptions.headers as object)).toEqual(['Accept']);
     status = 302; headers = { location: 'https://images.example.com/redirect.png' };
     await expect(downloadArtwork(url, policy, signal)).rejects.toThrow('redirects');
@@ -106,6 +106,15 @@ describe('explicit artwork URL policy', () => {
     expect(request).toHaveBeenCalledTimes(1);
     body = Buffer.from('malformed');
     expect(await cache.request('device', { remote: policy }, load)).toBeNull();
+  });
+
+  it('does not publish a fallback result after an initially unknown item changes during download', async () => {
+    const cache = new ArtworkCache();
+    vi.mocked(lookup).mockImplementationOnce(((_host: string, _options: unknown, callback: (error: Error | null, results: typeof addresses) => void) => {
+      callback(null, addresses);
+      cache.select('next-track');
+    }) as typeof lookup);
+    await expect(cache.request('device', { remote: policy }, async () => ({ metadata: { artworkURL: url } }))).rejects.toThrow('item changed');
   });
 
   it.each([{ allowedOrigins: [] }, { allowedOrigins: ['http://images.example.com'] }, { ...policy, maxBytes: 0 }, { ...policy, maxBytes: 4194305 }, { ...policy, timeoutMs: 30001 }])('validates policy before queue or network operations', async remote => {

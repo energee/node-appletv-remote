@@ -78,16 +78,19 @@ describe('current-item artwork', () => {
   it('cancels pending requests and rejects stale results without caching them', async () => {
     const cache = selectedCache();
     const controller = new AbortController();
-    const pending = Promise.withResolvers<Record<string, unknown>>();
-    const result = cache.request('device', { signal: controller.signal }, () => pending.promise);
+    // Deferred replies use the Node 20-compatible Promise constructor.
+    let resolvePending!: (item: Record<string, unknown>) => void;
+    const pending = new Promise<Record<string, unknown>>(resolve => { resolvePending = resolve; });
+    const result = cache.request('device', { signal: controller.signal }, () => pending);
     controller.abort(new Error('cancelled'));
     await expect(result).rejects.toThrow('cancelled');
-    pending.resolve({ artworkData: png() });
-    const stale = Promise.withResolvers<Record<string, unknown>>();
-    const staleResult = cache.request('device', {}, () => stale.promise);
-    cache.select('new-track'); stale.resolve({ artworkData: png() });
+    resolvePending({ artworkData: png() });
+    let resolveStale!: (item: Record<string, unknown>) => void;
+    const stale = new Promise<Record<string, unknown>>(resolve => { resolveStale = resolve; });
+    const staleResult = cache.request('device', {}, () => stale);
+    cache.select('new-track'); resolveStale({ artworkData: png() });
     await expect(staleResult).rejects.toThrow('item changed');
-    const closedResult = cache.request('device', {}, () => Promise.withResolvers<Record<string, unknown>>().promise);
+    const closedResult = cache.request('device', {}, () => new Promise<Record<string, unknown>>(() => {}));
     cache.close(); await expect(closedResult).rejects.toThrow('connection closed');
     const preaborted = new AbortController(); preaborted.abort();
     const load = vi.fn();

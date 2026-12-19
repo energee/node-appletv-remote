@@ -47,11 +47,13 @@ export async function downloadArtwork(rawURL: string, policy: RemoteArtworkPolic
   const maxBytes = policy.maxBytes ?? 4 * 1024 * 1024;
   const deadline = AbortSignal.timeout(policy.timeoutMs ?? 5000);
   const combined = AbortSignal.any([signal, deadline]);
-  const { promise, resolve, reject } = Promise.withResolvers<Buffer>();
+  // Node 20 does not provide Promise.withResolvers.
+  let resolve!: (bytes: Buffer) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<Buffer>((res, rej) => { resolve = res; reject = rej; });
   const req = request(url, {
       agent: false,
       family: 4,
-      autoSelectFamily: false,
       signal: combined,
       headers: { Accept: 'image/png, image/jpeg, image/gif, image/webp' },
       lookup(hostname, _options, callback) {
