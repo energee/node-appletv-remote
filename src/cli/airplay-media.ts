@@ -105,6 +105,13 @@ export async function runMediaPlayback(
   parentSignal?.addEventListener('abort', cancel, { once: true });
   const timeout = setTimeout(() => { timedOut = true; cancel(); }, args.timeoutMs);
   let startup: NodeJS.Timeout | undefined;
+  function observePlayback(state: string | undefined): void {
+    if (!observedPlayback && (state === 'playing' || state === 'paused')) {
+      observedPlayback = true;
+      clearTimeout(startup);
+      report('playing');
+    }
+  }
   // Race owned work against cancellation even when resolution or a receiver request is pending.
   let rejectCancelled: (error: Error) => void = () => {};
   const cancelled = new Promise<never>((_, reject) => { rejectCancelled = reject; });
@@ -134,12 +141,11 @@ export async function runMediaPlayback(
     startup = setTimeout(() => { timedOut = true; cancel(); }, args.startupTimeoutMs);
     while (true) {
       controller.signal.throwIfAborted();
-      const status = await wait(session.getStatus());
-      if (!observedPlayback && (status.state === 'playing' || status.state === 'paused' || session.state === 'playing' || session.state === 'paused')) {
-        observedPlayback = true;
-        clearTimeout(startup);
-        report('playing');
-      }
+      observePlayback(session.state);
+      const status = session.state === 'stopped' ? undefined : await wait(session.getStatus());
+      controller.signal.throwIfAborted();
+      observePlayback(status?.state);
+      observePlayback(session.state);
       if (session.state === 'stopped') {
         if (!observedPlayback) throw new Error('Playback stopped before startup');
         return { accepted, observedPlayback, reason: 'completed' };

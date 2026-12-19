@@ -145,6 +145,23 @@ async function receiver(options: { rejectAuth?: boolean; commandCode?: number; i
 const Playback = api.AirPlayPlaybackSession;
 
 describe('AirPlay URL playback', () => {
+  it('completes the CLI owner when only a playbackInfo reply reports stopped', async () => {
+    const info = { playbackState: 'playing' };
+    const fake = await receiver({ info });
+    const playback = new Playback('127.0.0.1', fake.port, fake.credentials);
+    const phases: string[] = [];
+    try {
+      const result = await runMediaPlayback(
+        mediaArguments(['https://example.org/movie.mp4', '--timeout', '2']),
+        async () => playback,
+        phase => { phases.push(phase); if (phase === 'playing') info.playbackState = 'stopped'; },
+      );
+      expect(result).toEqual({ accepted: true, observedPlayback: true, reason: 'completed' });
+      expect(phases).toEqual(['accepted', 'playing']);
+      expect(playback.state).toBe('stopped');
+    } finally { playback.close(); await fake.close(); }
+  });
+
   it('cancels a pending timing bind when closing', async () => {
     const fake = await receiver(); const playback = new Playback('127.0.0.1', fake.port, fake.credentials);
     try {
