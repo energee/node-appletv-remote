@@ -78,6 +78,21 @@ it('does not assemble colliding multicast owners across different senders', asyn
   } finally { resolver.close(); }
 });
 
+it.each([1001, 1501])('accepts new metadata senders after %i ms of sender-cache expiry', async elapsed => {
+  const services: TargetedService[] = [];
+  const resolver = TargetedMdns.browseMetadata(service => services.push(service), error => { throw error; });
+  try {
+    await resolver.start();
+    const socket = wire.sockets[0];
+    for (let index = 1; index <= 128; index++) {
+      socket.emit('message', packet(txt(owner, 'model=Old', 1)), { address: `192.0.2.${index}` });
+    }
+    await vi.advanceTimersByTimeAsync(elapsed);
+    socket.emit('message', packet(txt(owner, 'model=New')), { address: '192.0.2.200' });
+    expect(services.at(-1)).toMatchObject({ source: '192.0.2.200', txt: { model: 'New' } });
+  } finally { resolver.close(); }
+});
+
 it('stops cleanly while opening its multicast socket', async () => {
   const services: TargetedService[] = [];
   const resolver = TargetedMdns.browseMetadata(service => services.push(service), error => { throw error; });

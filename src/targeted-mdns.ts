@@ -161,10 +161,20 @@ export class TargetedMdns {
       } catch (error) { fail(error as Error); }
     });
   }
+  private expireSenders(): void {
+    for (const [source, state] of this.multicastStates) {
+      this.expire(state);
+      if (!state.cache.records) this.multicastStates.delete(source);
+    }
+  }
   private sendQuestions(): void {
     if (this.closed) return;
     for (const state of [...this.states, ...this.multicastStates.values()]) {
       this.expire(state);
+      if (state.source && !state.cache.records) {
+        this.multicastStates.delete(state.source);
+        continue;
+      }
       state.cache.queries.clear();
       if (!state.source) for (const type of this.metadataMulticast ? METADATA_TYPES : SERVICE_TYPES) this.ask(state, SERVICE_NAMES[type], 12);
       for (const instances of state.cache.ptrs.values()) for (const instance of instances.keys()) {
@@ -202,6 +212,7 @@ export class TargetedMdns {
       if (!records.some(supplemental)) return;
       let sender = this.multicastStates.get(source);
       if (!sender) {
+        if (this.multicastStates.size >= MAX_RECORDS) this.expireSenders();
         if (this.multicastStates.size >= MAX_RECORDS) return;
         sender = { ...state, source, cache: newCache() };
         this.multicastStates.set(source, sender);
