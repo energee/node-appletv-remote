@@ -170,6 +170,24 @@ describe('operation policy', () => {
 });
 
 describe('enumerable runtime features', () => {
+  it('publishes capability evidence only after applying the active player update', async () => {
+    const session = new DeviceSession(device, { credentials: { airplay: keys } });
+    await session.connect();
+    try {
+      const observed: string[] = [];
+      session.on('featureAvailability', () => observed.push(session.featureSnapshot().play.availability));
+      state.mrp[0].emit('mrp-message', { type: MessageType.SetState, '.setStateMessage': {
+        supportedCommands: { supportedCommands: [{ command: 1, enabled: true }] },
+      } });
+      expect(observed).toEqual(['supported']);
+      observed.length = 0;
+      state.mrp[0].emit('mrp-message', { type: MessageType.SetState, '.setStateMessage': {
+        supportedCommands: { supportedCommands: [] },
+      } });
+      expect(observed).toEqual(['unsupported']);
+    } finally { await session.close(); }
+  });
+
   it('enumerates partial-session controls, metadata and inputs without probing', async () => {
     const session = new DeviceSession(device, { credentials: { companion: keys } });
     expect(session.featureSnapshot().appList).toEqual({ availability: 'unavailable', provider: 'companion' });
