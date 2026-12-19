@@ -358,8 +358,9 @@ uses a fixed 66,150-frame latency (1.5 seconds). For legacy receivers other retu
 **Sender now-playing.** `sender.nowPlaying` is an immutable snapshot, initially
 `{ state: 'idle' }`. Subscribe with `sender.on('nowPlaying', snapshot => …)`.
 Active snapshots contain `position` in seconds and available `title`, `album`,
-`artist`, and explicitly supplied `duration`. Successful `setMetadata` calls merge
-provided text fields; omitted fields retain their values. Artwork is not retained
+`artist`, and explicitly supplied `duration`. Acknowledged `setMetadata` text updates merge
+provided fields; omitted fields retain their values. Text is reflected before a separate
+artwork request completes, even if that artwork request later fails. Artwork is not retained
 in snapshots. State becomes active after RECORD/FLUSH, before audio starts, and
 returns to an empty idle snapshot after EOF/drain, cancellation, or failure cleanup.
 Unsubscribe with `off`; retaining an old snapshot is safe.

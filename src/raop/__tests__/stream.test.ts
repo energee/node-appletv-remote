@@ -194,6 +194,35 @@ describe('legacy RAOP streaming', () => {
     expect(new RaopStream('127.0.0.1', peer.port, txt).nowPlaying).toEqual({ state: 'idle' });
   });
 
+  it('keeps the latest acknowledged text when concurrent metadata includes artwork', async () => {
+    const { RaopStream } = await load(); const peer = await receiver();
+    const stream = new RaopStream('127.0.0.1', peer.port, { ...txt, md: '0,1' });
+    const cancellation = new AbortController();
+    let stalled = false;
+    const source = {
+      async *[Symbol.asyncIterator]() {
+        yield Buffer.alloc(1408);
+        stalled = true;
+        await new Promise(() => {});
+      },
+    };
+    useControlledClock();
+    const playing = stream.stream(source, { signal: cancellation.signal }).catch(error => error);
+    try {
+      await waitForIo(() => stalled);
+      await Promise.all([
+        stream.setMetadata({ title: 'Earlier', artist: 'Artist', artwork: Buffer.from([0xff, 0xd8, 0xff]) }),
+        stream.setMetadata({ title: 'Latest' }),
+      ]);
+      const textRequests = peer.requests.filter(request => request.headers['content-type'] === 'application/x-dmap-tagged');
+      expect(textRequests.at(-1)!.body.toString()).toContain('Latest');
+      expect(stream.nowPlaying).toMatchObject({ state: 'active', title: 'Latest', artist: 'Artist' });
+    } finally {
+      cancellation.abort();
+      await playing;
+    }
+  });
+
   it.each(['eof', 'abort', 'failure'])('freezes source progress during stalls, merges metadata and clears state after %s', async exit => {
     const { RaopStream } = await load(); const peer = await receiver();
     const stream = new RaopStream('127.0.0.1', peer.port, txt);

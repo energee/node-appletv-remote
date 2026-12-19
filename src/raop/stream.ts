@@ -561,13 +561,13 @@ export class RaopStream extends EventEmitter<{ nowPlaying: [snapshot: RaopNowPla
     if (!this.active || !this.client) throw new Error('No active RAOP stream');
     const headers = { Session: this.session!, 'RTP-Info': `seq=${this.sequence};rtptime=${this.timestamp}` };
     if (body.length) await this.client.request('SET_PARAMETER', { ...headers, 'Content-Type': 'application/x-dmap-tagged' }, body, this.cancellation!.signal);
-    if (artwork !== undefined) await this.setArtwork(artwork, headers);
     const snapshot = this.snapshot;
     if (snapshot.state === 'active' && (
       (text.title !== undefined && text.title !== snapshot.title) ||
       (text.artist !== undefined && text.artist !== snapshot.artist) ||
       (text.album !== undefined && text.album !== snapshot.album)
     )) this.publish({ ...snapshot, ...text });
+    if (artwork !== undefined) await this.setArtwork(artwork, headers);
   }
   private async setArtwork(artwork: Buffer, headers?: Record<string, string>): Promise<void> {
     const body = this.artworkBody(artwork);
