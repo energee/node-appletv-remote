@@ -31,6 +31,25 @@ src/
 └── cli/            # the `atv` command
 ```
 
+## Scope of client diagnostics
+
+| Question | What the CLI can observe |
+| --- | --- |
+| Did the receiver send an MRP update? | `atv messages` shows incoming MRP messages on this client's connection. |
+| Did Companion send an event? | `atv companion-test` shows events delivered to this Companion client. |
+| Did text input change? | `atv keyboard` reports this client's keyboard events and can expose entered text. |
+
+None of these commands acts as a pairing endpoint or a media relay. For example,
+an MRP update after a phone seeks shows a result, not the phone's AirPlay
+`/command` request. A passive TCP capture of that session contains encrypted
+traffic, not a decoded command. Pairing this library separately creates another
+session; its keys do not decode the phone's traffic.
+
+For interoperability reports, give the model, OS, operation, order of events
+and observed effect. Omit PINs, credentials, raw pairing messages, text and
+identifiers. Only collect observations on equipment and accounts you are
+authorized to inspect.
+
 ## Legacy HTTP playback
 
 `LegacyAirPlayPlaybackSession` owns one HTTP control socket and one PTTH reverse
