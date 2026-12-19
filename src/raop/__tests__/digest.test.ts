@@ -26,6 +26,8 @@ describe('legacy RAOP Digest', () => {
     'Digest realm="raop", nonce="nonce", __proto__="unsupported"',
     'Digest realm="raop", nonce="nonce", realm="again"',
     'Digest realm="raop", nonce="nonce",',
+    'Digest realm="raop", nonce="nonce", opaque=',
+    'Digest realm="raop", opaque= , nonce="nonce"',
   ])('rejects unsupported or malformed challenges', header => {
     expect(() => parseLegacyDigestChallenge(header)).toThrow();
   });

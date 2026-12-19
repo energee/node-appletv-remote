@@ -16,6 +16,8 @@
   the field that failed. `PairSetup` takes an optional fourth `label` argument for TLV carriers.
 - Pairing commands release stdin after answered prompts so a completed command can exit
   even when its input pipe remains open (#89).
+- Legacy RAOP now answers a Digest challenge when a password is supplied even if discovery
+  omitted the requirement, and rejects missing unquoted challenge values (#81).
 - Restore the RAOP transient-pairing eligibility guard and public read-only receiver profile,
   fixing syntax and CLI compilation errors in the audio streaming PR (#121).
 - Pair-verify now rejects an accessory whose identifier differs from the `serverId` stored at

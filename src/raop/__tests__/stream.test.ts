@@ -121,6 +121,10 @@ async function receiver(mode = 'normal') {
         if (mode === 'max-body' && method === 'ANNOUNCE') {
           socket.write(Buffer.concat([Buffer.from(`RTSP/1.0 200 OK\r\nCSeq: ${headers.cseq}\r\nContent-Length: 65536\r\n\r\n`), Buffer.alloc(65536)])); continue;
         }
+        if (mode === 'digest' && method === 'ANNOUNCE' && !headers.authorization) {
+          socket.write(`RTSP/1.0 401 Unauthorized\r\nCSeq: ${headers.cseq}\r\nWWW-Authenticate: Digest realm="raop", nonce="challenge"\r\nContent-Length: 0\r\n\r\n`);
+          continue;
+        }
         if (mode === 'hang' && method === 'ANNOUNCE') continue;
         if (mode === 'late' && method === 'RECORD') { setTimeout(() => socket.write(`RTSP/1.0 200 OK\r\nCSeq: ${headers.cseq}\r\nContent-Length: 0\r\n\r\n`), 50); continue; }
         if (mode === 'late' && method === 'TEARDOWN') { setTimeout(() => socket.write(`RTSP/1.0 200 OK\r\nCSeq: ${headers.cseq}\r\nContent-Length: 0\r\n\r\n`), 70); continue; }
@@ -431,6 +435,24 @@ describe('legacy RAOP streaming', () => {
     cancellation.abort(); expect(await settled).toBeInstanceOf(Error); expect(returns).toBe(1);
     release({ done: false, value: Buffer.alloc(1408) }); await turn();
     expect(peer.packets).toHaveLength(1); expect(peer.requests.at(-1)!.method).toBe('TEARDOWN');
+  });
+
+  it.each(['true', 'false'])('answers a legacy ANNOUNCE challenge with an explicit password (pw=%s)', async pw => {
+    const module = await load();
+    const peer = await receiver('digest');
+    useControlledClock();
+    await new module.RaopStream('127.0.0.1', peer.port, { ...txt, pw }).stream(Buffer.alloc(4), { password: 'test-only' });
+    const [first, retry, ...rest] = peer.requests;
+    expect(first.headers.authorization).toBeUndefined();
+    expect(retry.method).toBe('ANNOUNCE');
+    expect(retry.uri).toBe(first.uri);
+    expect(retry.body).toEqual(first.body);
+    const md5 = (s: string) => createHash('md5').update(s).digest('hex');
+    const response = md5(`${md5('iTunes:raop:test-only')}:challenge:${md5(`ANNOUNCE:${first.uri}`)}`);
+    expect(retry.headers.authorization).toContain(`response="${response}"`);
+    expect(rest.every(r => r.headers.authorization === undefined)).toBe(true);
+    expect(rest.at(-1)?.method).toBe('TEARDOWN');
+    await waitForIo(() => peer.packets.length > 0);
   });
 
   it('destroys an owned Readable on negotiation failure', async () => {

@@ -215,7 +215,9 @@ Text metadata additionally requires `md` containing `0`.
 Other negotiation and non-200 responses fail closed (except optional feedback),
 without reading stored credentials.
 
-For a legacy password receiver, the first `ANNOUNCE` may receive one Digest challenge.
+An explicitly supplied legacy password enables one Digest challenge on the first
+`ANNOUNCE` even if the TXT record did not advertise a password. Authorization is
+never sent preemptively.
 Only the evidenced MD5/no-qop form is supported: the received realm and nonce, optional
 opaque, exact method/URI, and username `iTunes` determine the response. The same ANNOUNCE
 body is retried once on the same connection with a new CSeq; repeated 401 is an
