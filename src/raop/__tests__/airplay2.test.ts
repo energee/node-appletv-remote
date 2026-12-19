@@ -39,7 +39,7 @@ const ports = { timing: 50001, control: 50002 };
 describe('setupAirPlay2Audio', () => {
   it('verifies, encrypts RTSP, opens the event channel and sends both SETUP bodies', async () => {
     const { receiver, client } = await connect();
-    const controller = { name: 'Office', model: 'Tablet', osVersion: '1.0', osBuildVersion: 'A123', osName: 'Test OS' };
+    const controller = { name: 'hasOwnProperty', model: 'Tablet', osVersion: '1.0', osBuildVersion: 'A123', osName: 'Test OS' };
     const result = await setupAirPlay2Audio(client, '127.0.0.1', receiver.credentials, 1234567, ports, new AbortController().signal, controller);
     cleanups.push(() => { result.events.destroy(); });
 

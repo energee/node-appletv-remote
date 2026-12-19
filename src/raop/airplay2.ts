@@ -15,7 +15,7 @@ import type { HAPCredentials } from '../auth/types.js';
 import { HAPSession } from '../util/hap-session.js';
 import { openEventChannel } from '../util/event-channel.js';
 import type { RtspClient } from './stream.js';
-import type { ControllerInfo } from '../controller.js';
+import { controllerPlistFields, type ControllerInfo } from '../controller.js';
 
 export interface AirPlay2Audio {
   /** Receiver UDP port for sealed audio packets (`dataPort`). */
@@ -48,9 +48,8 @@ export function senderSetupBody(mac: string, timingPort: number, controller: Con
   return bplistCreator({
     deviceID: mac, macAddress: mac, sessionUUID: randomUUID().toUpperCase(), timingPort,
     timingProtocol: 'NTP', isMultiSelectAirPlay: true, groupContainsGroupLeader: false,
-    model: controller.model ?? 'iPhone14,3', name: controller.name ?? 'Node ATV',
-    osBuildVersion: controller.osBuildVersion ?? '20F66', osName: controller.osName ?? 'iPhone OS',
-    osVersion: controller.osVersion ?? '16.5',
+    model: 'iPhone14,3', name: 'Node ATV', osBuildVersion: '20F66', osName: 'iPhone OS', osVersion: '16.5',
+    ...controllerPlistFields(controller),
     senderSupportsRelay: false, sourceVersion: '690.7.1', statsCollectionEnabled: false,
   });
 }

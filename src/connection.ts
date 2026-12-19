@@ -14,7 +14,7 @@ import {
   verify as cryptoVerify,
 } from 'node:crypto';
 import { MRPConnection } from './mrp/connection.js';
-import type { ControllerInfo } from './controller.js';
+import { controllerPlistFields, type ControllerInfo } from './controller.js';
 import bplistCreator from 'bplist-creator';
 import { parseBuffer } from 'bplist-parser';
 import { HAPSession } from './util/hap-session.js';
@@ -476,7 +476,7 @@ export class AirPlayConnection extends MRPConnection {
       osName: 'iPhone OS',
       osVersion: '17.0',
       osBuildVersion: '21A5248v',
-      ...this.controller,
+      ...controllerPlistFields(this.controller),
       sourceVersion: '550.10',
     });
     const response = await this.sendRTSP('SETUP', this.rtspUri, {

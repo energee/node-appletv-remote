@@ -34,7 +34,7 @@ it('snapshots each controller label without changing stored Companion identifier
   expect(device.name).toBe('TV');
 });
 
-it.each([{ name: '  ' }, { name: 'bad\nvalue' }, { model: 'é'.repeat(65) }, { name: 'valid', clientId: 'override' }])(
+it.each([{ name: '  ' }, { name: 'bad\nvalue' }, { name: '\ud800' }, { model: 'é'.repeat(65) }, { name: 'valid', clientId: 'override' }])(
   'rejects invalid controller metadata before connecting: %j', controller => {
     expect(() => new AppleTV({ name: 'TV', address: 'offline', port: 7000, deviceId: 'receiver', model: 'TV' }, controller))
       .toThrow(/controller/);
