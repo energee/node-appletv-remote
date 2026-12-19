@@ -4,6 +4,8 @@ import { CustomStorage, MemoryStorage } from '../storage.js';
 import type { HAPCredentials } from '../auth/types.js';
 import { PairSetup } from '../auth/pair-setup.js';
 import { PersistentHttp } from '../util/http.js';
+import { DmapClient } from '../dmap/client.js';
+import { DmapPairing } from '../dmap/pairing.js';
 afterEach(() => vi.restoreAllMocks());
 const credentials: HAPCredentials = { clientId: 'controller', serverId: 'receiver', clientLTSK: Buffer.alloc(32, 1), clientLTPK: Buffer.alloc(32, 2), serverLTPK: Buffer.alloc(32, 3) };
 const device = { name: 'TV', address: '192.0.2.1', port: 7000, companionPort: 49152, model: 'AppleTV6,2', deviceId: 'id' };
@@ -60,6 +62,38 @@ it('cancels while waiting for a PIN, cleans up and ignores late answers', async 
   expect(result.status).toBe('cancelled'); expect(result.services.map(s => s.status)).toEqual(['cancelled', 'cancelled']);
   answer('1234'); await Promise.resolve();
   expect(transport.finish).not.toHaveBeenCalled(); expect(transport.close).toHaveBeenCalledOnce();
+});
+it('does not start saving after a progress callback cancels setup', async () => {
+  const controller = new AbortController();
+  const store = new MemoryStorage(); await store.load();
+  const save = vi.spyOn(store, 'save');
+  const onCredentials = vi.fn();
+  const transport = driver();
+  const result = await setupDevice(options({
+    store, protocols: ['airplay'], signal: controller.signal, driver: () => transport, onCredentials,
+    onProgress(_step, phase) { if (phase === 'saving') controller.abort(); },
+  }));
+  expect(result.status).toBe('cancelled');
+  expect(store.records()).toEqual([]);
+  expect(save).not.toHaveBeenCalled();
+  expect(onCredentials).not.toHaveBeenCalled();
+  expect(transport.close).toHaveBeenCalledOnce();
+});
+it('verifies stored DMAP credentials without starting reverse pairing or requiring a local address', async () => {
+  const store = new MemoryStorage(); await store.load();
+  const guid = '0x0123456789ABCDEF';
+  store.upsert({ key: 'id', aliases: ['id'], credentials: { dmap: { guid } } });
+  const connect = vi.spyOn(DmapClient.prototype, 'connect').mockResolvedValue();
+  const close = vi.spyOn(DmapClient.prototype, 'close');
+  const start = vi.spyOn(DmapPairing.prototype, 'start');
+  const decide = vi.fn();
+  const result = await setupDevice(options({ device: { ...device, dmapPort: 3689 }, store, protocols: ['dmap'], decide }));
+  expect(result.services).toEqual([{ protocol: 'dmap', status: 'verified', persisted: false }]);
+  expect(connect).toHaveBeenCalledWith(guid);
+  expect(close).toHaveBeenCalledOnce();
+  expect(start).not.toHaveBeenCalled();
+  expect(decide).not.toHaveBeenCalled();
+  expect(store.get('id')?.credentials?.dmap).toEqual({ guid });
 });
 it('rolls back a failed save while retaining prior protocols', async () => {
   let fail = false;

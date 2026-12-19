@@ -1,8 +1,10 @@
-import { expect, it, vi } from 'vitest';
-import { runWizard, type WizardIO } from '../cli/wizard.js';
+import { afterEach, expect, it, vi } from 'vitest';
+import { PassThrough } from 'node:stream';
+import { runWizard, terminalWizardIO, type WizardIO } from '../cli/wizard.js';
 import { setupDevice, type SetupDriver } from '../pairing-workflow.js';
 import { DiscoveredDevice } from '../discovery.js';
 import { MemoryStorage } from '../storage.js';
+afterEach(() => vi.restoreAllMocks());
 const credentials = { clientId: 'secret-client', serverId: 'secret-server', clientLTSK: Buffer.alloc(32, 1), clientLTPK: Buffer.alloc(32, 2), serverLTPK: Buffer.alloc(32, 3) };
 const devices = ['First', 'Second'].map((name, index) => new DiscoveredDevice({ name, address: `192.0.2.${index + 1}`, deviceId: name, port: 7000, companionPort: 49152, model: 'AppleTV6,2' }));
 function ui(answers: string[]) {
@@ -61,6 +63,52 @@ it('keeps an interrupted PIN attempt out of storage and prints cancellation outc
     setup: options => setupDevice({ ...options, driver: () => driver }) });
   expect(result?.status).toBe('cancelled'); expect(store.records()).toEqual([]); expect(driver.close).toHaveBeenCalledOnce();
   expect(messages.join('\n')).toContain('Setup cancelled');
+});
+it.each([
+  ['Ctrl+C', '\u0003'],
+  ['EOF', '\u0004'],
+])('cancels active setup on terminal %s and releases its driver', async (_name, key) => {
+  const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode: vi.fn() });
+  vi.spyOn(process, 'stdin', 'get').mockReturnValue(input as unknown as typeof process.stdin);
+  let output = '';
+  vi.spyOn(process.stdout, 'write').mockImplementation(chunk => { output += String(chunk); return true; });
+  const controller = new AbortController();
+  const io = terminalWizardIO(() => controller.abort());
+  const store = new MemoryStorage(); await store.load();
+  const driver = transport();
+  let asking!: () => void;
+  const ready = new Promise<void>(resolve => { asking = resolve; });
+  const pending = setupDevice({
+    device: devices[0], store, protocols: ['airplay'], signal: controller.signal, driver: () => driver,
+    decide: async () => 'pair',
+    pin() {
+      const answer = io.ask('PIN: ', { signal: controller.signal, secret: true });
+      asking();
+      return answer;
+    },
+  });
+  await ready;
+  input.write(key);
+  const result = await pending;
+  expect(result.status).toBe('cancelled');
+  expect(driver.close).toHaveBeenCalledOnce();
+  expect(store.records()).toEqual([]);
+  expect(output).not.toContain('secret-client');
+  input.destroy();
+});
+it('hides terminal PIN keystrokes without cancelling a completed answer', async () => {
+  const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode: vi.fn() });
+  vi.spyOn(process, 'stdin', 'get').mockReturnValue(input as unknown as typeof process.stdin);
+  let output = '';
+  vi.spyOn(process.stdout, 'write').mockImplementation(chunk => { output += String(chunk); return true; });
+  const controller = new AbortController();
+  const io = terminalWizardIO(() => controller.abort());
+  const answer = io.ask('PIN: ', { signal: controller.signal, secret: true });
+  input.write('1234\r');
+  expect(await answer).toBe('1234');
+  expect(output).not.toContain('1234');
+  expect(controller.signal.aborted).toBe(false);
+  input.destroy();
 });
 it('allows explicit quit without loading credentials or opening pairing transports', async () => {
   const { io } = ui(['q']); const loadStore = vi.fn(); const setup = vi.fn();

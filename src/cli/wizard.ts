@@ -20,7 +20,7 @@ export interface WizardOptions {
 }
 
 /** Refuse automation rather than hanging or consuming piped PINs. PIN entry is not echoed. */
-export function terminalWizardIO(): WizardIO {
+export function terminalWizardIO(interrupt: () => void): WizardIO {
   return {
     interactive: !!process.stdin.isTTY && !!process.stdout.isTTY,
     write(message) { process.stdout.write(message + '\n'); },
@@ -28,11 +28,16 @@ export function terminalWizardIO(): WizardIO {
       let muted = false;
       const output = new Writable({ write(chunk, _encoding, callback) { if (!muted) process.stdout.write(chunk); callback(); } });
       const readline = createInterface({ input: process.stdin, output, terminal: true });
+      // Raw-mode Ctrl+C belongs to readline, not the process signal handler.
+      readline.on('SIGINT', interrupt);
+      readline.once('close', interrupt);
       try {
         const answer = readline.question(question, { signal });
         muted = !!secret;
         return await answer;
       } finally {
+        readline.removeListener('SIGINT', interrupt);
+        readline.removeListener('close', interrupt);
         readline.close(); output.end();
         if (secret) process.stdout.write('\n');
       }

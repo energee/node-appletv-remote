@@ -150,10 +150,10 @@ function scanHosts(args: string[]): string[] {
 async function cmdWizard(): Promise<void> {
   const controller = new AbortController();
   const interrupt = () => controller.abort(new Error('Setup interrupted'));
-  process.once('SIGINT', interrupt);
+  process.on('SIGINT', interrupt);
   try {
     const result = await runWizard({
-      io: terminalWizardIO(), signal: controller.signal, storagePath: STORAGE_FILE, loadStore: storage,
+      io: terminalWizardIO(interrupt), signal: controller.signal, storagePath: STORAGE_FILE, loadStore: storage,
     });
     if (result?.status === 'cancelled') process.exitCode = 130;
     else if (result?.status === 'partial' || result?.status === 'failed') process.exitCode = 1;
