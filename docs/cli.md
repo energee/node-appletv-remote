@@ -16,6 +16,8 @@ atv artwork [deviceId] [out.jpg]  # save current artwork
 atv messages [deviceId]           # stream raw MRP messages until Ctrl+C
 atv keyboard [deviceId]           # stream keyboard/text events
 atv --help                       # complete syntax and available keys
+atv commands                     # offline command catalog
+atv --json commands              # stable machine-readable catalog
 
 # AirPlay/MRP-only operations
 atv stop [deviceId]
@@ -58,6 +60,20 @@ atv raop-stream 192.168.1.20 https://example.test/track.mp3
 atv raop-stream 192.168.1.20 pcm:https://example.test/track.pcm # explicit remote raw PCM
 atv raop-stream 192.168.1.20 track.flac --device "Family Room" # existing AirPlay HAP pairing
 ```
+### Offline command discovery
+
+`atv commands` prints readable syntax from the same definitions used by help and
+dispatch validation. It does not read credentials, discover, or connect to a TV.
+`atv --json commands` returns a normal JSON Lines result whose `data` contains
+`schemaVersion: 1`, `globalOptions`, `commands`, and `keys`. Declaration order is
+stable. Each command has `name`, `kind` (`command` or `group`), `description`,
+`aliases`, ordered `arguments` (name/required and optional choices/description),
+`actions`, `protocols`, `subcommands`, and `chain` eligibility. Groups contain
+their nested syntax; aliases are not duplicate commands. `keys` lists protocol
+alternatives for individual routed buttons. Protocol arrays describe configured
+implementations, not runtime availability, pairing status, or a device capability
+report. No internal handler is included.
+
 ### Control Center (experimental)
 
 `atv control-center [deviceId]` sends the existing Companion `pageDown()` action
@@ -129,6 +145,7 @@ Action rows include every supported alias/subcommand; request rejection produces
 | Command | Example `data` |
 |---|---|
 | `help`, `--help`, `-h` | `{"schemaVersion":1}` |
+| `commands` | `{"schemaVersion":1,"globalOptions":[...],"commands":[...],"keys":[...]}` |
 | `scan` | `{"devices":[{"id":"tv","name":"TV","address":"192.0.2.1","port":7000,"model":"AppleTV14,1","psi":null}]}` |
 | `state` | `{"hasPlayback":true,"playerIdentifier":null,"title":"Song","artist":null,"album":null,"genre":null,"duration":null,"elapsedTime":0,"playbackRate":0,"playbackState":"paused","appDisplayName":null,"appBundleIdentifier":null}` |
 | Additional `state` / normalized `playback` metadata | `{"mediaType":"video","mediaSubType":null,"seriesName":"Series","seasonNumber":0,"episodeNumber":0,"contentIdentifier":null,"uniqueIdentifier":"123","iTunesStoreIdentifier":"9223372036854775807","iTunesStoreSubscriptionIdentifier":null,"iTunesStoreArtistIdentifier":null,"iTunesStoreAlbumIdentifier":null,"shuffleState":"off","repeatState":"all"}` |

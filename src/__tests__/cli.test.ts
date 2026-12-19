@@ -166,6 +166,17 @@ describe('CLI operations', () => {
     expect(AppleTV.prototype.pageDown).toHaveBeenCalledTimes(2);
     expect(AppleTV.prototype.close).toHaveBeenCalledTimes(2);
   });
+  it('prints the offline catalog from help definitions', async () => {
+    await run(['commands']);
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining('atv text get [device]'));
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining('aliases: cmd'));
+    expect(scan).not.toHaveBeenCalled();
+    expect(AppleTV.prototype.connectCompanion).not.toHaveBeenCalled();
+  });
+  it.each([['commands', 'extra'], ['text', 'unknown'], ['app', 'launch'], ['account', 'list', 'a', 'b']])('rejects catalog-inconsistent syntax %j offline', async (...args) => {
+    await expect(run(args)).rejects.toThrow('Usage:');
+    expect(scan).not.toHaveBeenCalled();
+  });
   it('shows help without a connection', async () => {
     await run(['--help']);
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining('seek'));
