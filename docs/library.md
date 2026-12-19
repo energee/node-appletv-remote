@@ -55,6 +55,22 @@ you only have discovery data. Use `fetchPowerState()` on an authenticated
 connection for the receiver's reported state; `Off` does not identify who
 answered the DNS query.
 
+### Advertised pairing policy
+
+`device.services` contains independent `airplay`, `raop`, `companion`, `mrp` and
+`dmap` policies for advertised services. `pairing` is `unsupported`, `disabled`,
+`not-needed`, `optional`, `mandatory` or `unknown`; `password` is `required`,
+`not-required` or `unknown`; `enabled` is a boolean or `unknown`. A listening
+port does not prove authentication requirements or usability. Missing or malformed
+TXT flags remain unknown. AirPlay access-control restrictions and disabled
+standalone MRP remain separate from receiver-password requirements.
+
+These unauthenticated advertisements are planning hints, not authorization.
+`not-needed` does not mean every operation works without authentication. A receiver
+password is not an on-screen pairing PIN or a HAP credential. Saved credentials
+are protocol-specific local configuration and are not reflected in advertised
+policy; verify them with the device before relying on them.
+
 ### Targeted discovery interoperability
 
 Same-link DNS datagrams were captured privately from the owned Node UDP sockets;
