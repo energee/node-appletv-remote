@@ -40,6 +40,8 @@ await atv.close();
 
 Apps, accounts, text input, and Companion-only navigation/media/volume/power control need a second, Companion pairing: `startCompanionPairing()` then `connectCompanion()`. A successful Companion control reply acknowledges acceptance, not a resulting UI, playback, volume, or power-state change; observe the normal state events separately. See the [library guide](https://github.com/energee/node-appletv-remote/blob/main/docs/library.md).
 
+**AirPods caution:** A Companion-only `volumeDown()` was acknowledged but the listener reported an increase. Use physical controls for safe listening levels ([#83](https://github.com/energee/node-appletv-remote/issues/83#issuecomment-6545941038)).
+
 `DeviceSession` offers typed, per-operation routing over separately paired AirPlay, standalone
 MRP, Companion and legacy DMAP clients. It selects before sending and never replays a failed
 action through another protocol; see [routed sessions](docs/library.md#routed-sessions).

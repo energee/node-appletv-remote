@@ -211,6 +211,10 @@ Explicit skip seconds must be finite and positive before either provider dispatc
 Companion defaults to ten seconds when omitted. A recognized malformed/missing
 Companion status reports power as `unknown`, not a retained known On/Off value.
 
+**Headphone caution:** In [Companion-only testing](https://github.com/energee/node-appletv-remote/issues/83),
+a volume-down command was acknowledged but the listener heard an increase through
+AirPods. Use the physical volume control rather than repeating the command.
+
 Companion setup registers the remote service before TVRC and RTI initialization,
 then subscribes to media events. Power sends release-only Wake 13 / Sleep 12 requests.
 On AppleTV6,2 / recorded tvOS 26.6, native wake changed Off to On and repeated wake
