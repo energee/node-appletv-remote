@@ -121,7 +121,10 @@ export function commandHelp(): string {
     for (const entry of definitions) {
       const name = `${prefix}${entry.name}`;
       if (entry.kind === 'group') { append(entry.subcommands, `${name} `); continue; }
-      const args = entry.arguments.map(arg => arg.required ? `<${arg.name}>` : `[${arg.name}]`).join(' ');
+      const args = entry.arguments.map(arg => {
+        const label = arg.choices?.join('|') ?? arg.name;
+        return arg.required ? `<${label}>` : `[${label}]`;
+      }).join(' ');
       rows.push(`  atv ${name}${args ? ` ${args}` : ''}  ${entry.description}${entry.aliases.length ? ` (aliases: ${entry.aliases.join(', ')})` : ''}`);
     }
   }
