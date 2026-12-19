@@ -394,7 +394,11 @@ export class RaopStream extends EventEmitter<{ nowPlaying: [snapshot: RaopNowPla
         });
         return socket;
       };
-      const control = await bind('control', controlPort); const timing = await bind('timing', timingPort); const audio = await bind('audio');
+      // Reserve a fixed timing port before an ephemeral control bind can claim it.
+      const fixedTiming = controlPort === 0 && timingPort !== 0 ? await bind('timing', timingPort) : undefined;
+      const control = await bind('control', controlPort);
+      const timing = fixedTiming ?? await bind('timing', timingPort);
+      const audio = await bind('audio');
       client.setLocalUri(this.ssrc);
       if (legacySeed) {
         // Legacy verification proves the client key only and does not enable HAP transport encryption.
@@ -587,13 +591,13 @@ export class RaopStream extends EventEmitter<{ nowPlaying: [snapshot: RaopNowPla
     if (!this.active || !this.client) throw new Error('No active RAOP stream');
     const headers = { Session: this.session!, 'RTP-Info': `seq=${this.sequence};rtptime=${this.timestamp}` };
     if (body.length) await this.client.request('SET_PARAMETER', { ...headers, 'Content-Type': 'application/x-dmap-tagged' }, body, this.cancellation!.signal);
-    if (artwork !== undefined) await this.setArtwork(artwork, headers);
     const snapshot = this.snapshot;
     if (snapshot.state === 'active' && (
       (text.title !== undefined && text.title !== snapshot.title) ||
       (text.artist !== undefined && text.artist !== snapshot.artist) ||
       (text.album !== undefined && text.album !== snapshot.album)
     )) this.publish({ ...snapshot, ...text });
+    if (artwork !== undefined) await this.setArtwork(artwork, headers);
   }
   private async setArtwork(artwork: Buffer, headers?: Record<string, string>): Promise<void> {
     const body = this.artworkBody(artwork);

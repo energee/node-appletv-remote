@@ -1,6 +1,6 @@
 /** Loopback-only receiver tests: no devices, discovery, or credentials involved. */
 import { createServer, type Socket } from 'node:net';
-import { createSocket } from 'node:dgram';
+import { createSocket, Socket as DatagramSocket } from 'node:dgram';
 import { once } from 'node:events';
 import { Readable } from 'node:stream';
 import { createPublicKey, generateKeyPairSync, diffieHellman, createHash, createDecipheriv, verify } from 'node:crypto';
@@ -204,6 +204,27 @@ describe('RAOP per-session streaming settings', () => {
     } finally { probe.close(); }
   });
 
+  it('reserves fixed timing before ephemeral allocation can select the same port', async () => {
+    const { RaopStream } = await load(); const peer = await receiver();
+    const timingPort = await availablePort();
+    const originalBind = DatagramSocket.prototype.bind;
+    let timingReserved = false;
+    // Model an OS choosing the requested timing port for an earlier ephemeral socket.
+    vi.spyOn(DatagramSocket.prototype, 'bind').mockImplementation(function (this: DatagramSocket, ...args: unknown[]) {
+      if (args[0] === 0 && !timingReserved) args[0] = timingPort;
+      else if (args[0] === timingPort) timingReserved = true;
+      return Reflect.apply(originalBind, this, args);
+    });
+    useControlledClock();
+    await new RaopStream('127.0.0.1', peer.port, txt).stream(Buffer.alloc(4), { timingPort });
+    const setup = peer.requests.find(request => request.method === 'SETUP')!;
+    expect(setup.headers.transport).toContain(`timing_port=${timingPort}`);
+    const controlPort = Number(/control_port=(\d+)/.exec(setup.headers.transport)![1]);
+    expect(controlPort).toBeGreaterThan(0);
+    expect(controlPort).not.toBe(timingPort);
+    expect(peer.packets.length).toBeGreaterThan(0);
+  });
+
   it('keeps omitted and zero UDP ports ephemeral and distinct', async () => {
     const { RaopStream } = await load(); const peer = await receiver();
     useControlledClock();
@@ -269,10 +290,11 @@ describe('RAOP per-session streaming settings', () => {
     const occupied = createSocket('udp4');
     occupied.bind(0, '127.0.0.1'); await once(occupied, 'listening');
     const port = occupied.address().port;
+    const controlPort = name === 'control' ? port : await availablePort();
     const firstSocket = observed.sockets.length;
     const source = Readable.from([Buffer.alloc(4)]);
     try {
-      await expect(new RaopStream('127.0.0.1', peer.port, txt).stream(source, { [`${name}Port`]: port })).rejects.toThrow(new RegExp(`${name}.*EADDRINUSE`));
+      await expect(new RaopStream('127.0.0.1', peer.port, txt).stream(source, { controlPort, timingPort: name === 'timing' ? port : 0 })).rejects.toThrow(new RegExp(`${name}.*EADDRINUSE`));
       await turn();
       expect(source.destroyed).toBe(true);
       expect(peer.requests).toHaveLength(0);
@@ -322,6 +344,35 @@ describe('legacy RAOP streaming', () => {
     expect(snapshots.at(-1)).toEqual({ state: 'idle' });
     expect(stream.nowPlaying).toEqual({ state: 'idle' });
     expect(new RaopStream('127.0.0.1', peer.port, txt).nowPlaying).toEqual({ state: 'idle' });
+  });
+
+  it('keeps the latest acknowledged text when concurrent metadata includes artwork', async () => {
+    const { RaopStream } = await load(); const peer = await receiver();
+    const stream = new RaopStream('127.0.0.1', peer.port, { ...txt, md: '0,1' });
+    const cancellation = new AbortController();
+    let stalled = false;
+    const source = {
+      async *[Symbol.asyncIterator]() {
+        yield Buffer.alloc(1408);
+        stalled = true;
+        await new Promise(() => {});
+      },
+    };
+    useControlledClock();
+    const playing = stream.stream(source, { signal: cancellation.signal }).catch(error => error);
+    try {
+      await waitForIo(() => stalled);
+      await Promise.all([
+        stream.setMetadata({ title: 'Earlier', artist: 'Artist', artwork: Buffer.from([0xff, 0xd8, 0xff]) }),
+        stream.setMetadata({ title: 'Latest' }),
+      ]);
+      const textRequests = peer.requests.filter(request => request.headers['content-type'] === 'application/x-dmap-tagged');
+      expect(textRequests.at(-1)!.body.toString()).toContain('Latest');
+      expect(stream.nowPlaying).toMatchObject({ state: 'active', title: 'Latest', artist: 'Artist' });
+    } finally {
+      cancellation.abort();
+      await playing;
+    }
   });
 
   it.each(['eof', 'abort', 'failure'])('freezes source progress during stalls, merges metadata and clears state after %s', async exit => {
