@@ -155,6 +155,11 @@ describe('CLI operations', () => {
     await expect(run(['text', 'get'])).rejects.toThrow(/^Operation failed$/);
     expect(AppleTV.prototype.close).toHaveBeenCalledOnce();
   });
+  it('sanitizes private text-read setup failures as well as operation failures', async () => {
+    vi.mocked(AppleTV.prototype.connectCompanion).mockRejectedValue(new Error('private field contents'));
+    await expect(run(['text', 'get'])).rejects.toThrow(/^Operation failed$/);
+    expect(console.error).not.toHaveBeenCalledWith(expect.stringContaining('private field contents'));
+  });
   it('dispatches control-center through the existing Companion PageDown action', async () => {
     vi.spyOn(AppleTV.prototype, 'pageDown').mockResolvedValue(undefined);
     vi.spyOn(AppleTV.prototype, 'sendKeyCommand');
@@ -165,6 +170,16 @@ describe('CLI operations', () => {
     await run(['command', 'page_down']);
     expect(AppleTV.prototype.pageDown).toHaveBeenCalledTimes(2);
     expect(AppleTV.prototype.close).toHaveBeenCalledTimes(2);
+  });
+  it('runs human chains without changing one-shot stdout conventions', async () => {
+    vi.spyOn(AppleTV.prototype, 'stop').mockResolvedValue(undefined);
+    await run(['chain', JSON.stringify([['stop'], ['stop']])]);
+    expect(vi.mocked(console.log).mock.calls.map(([line]) => JSON.parse(line as string))).toEqual([
+      { index: 0, command: 'stop', data: { acknowledged: true } },
+      { index: 1, command: 'stop', data: { acknowledged: true } },
+    ]);
+    expect(AppleTV.prototype.connect).toHaveBeenCalledOnce();
+    expect(AppleTV.prototype.close).toHaveBeenCalledOnce();
   });
   it('prints the offline catalog from help definitions', async () => {
     await run(['commands']);

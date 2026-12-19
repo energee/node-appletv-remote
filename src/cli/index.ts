@@ -21,6 +21,7 @@ import { RaopStream } from '../raop/stream.js';
 import { extractRaopMetadata } from '../raop/metadata.js';
 import { openRaopInput, type RaopInput } from './raop-input.js';
 import { COMPANION_BUTTONS, DMAP_COMMANDS, commandCatalog, commandHelp, validateCommandSyntax } from './commands.js';
+import { parseChain, ChainFailure, runChain, type CommandPlan } from './chain.js';
 import { Bonjour, type Service } from 'bonjour-service';
 import { readFileSync, writeFileSync, existsSync, realpathSync } from 'node:fs';
 import { isIPv4 } from 'node:net';
@@ -245,7 +246,7 @@ async function connectCached(record: DeviceRecord, accepts: (device: DiscoveredD
 /** Use the same typed configuration and per-operation routing policy as public library consumers. */
 async function connectSession(deviceId?: string, operations?: readonly SessionOperation[], protocol?: ControlProtocol, context?: JsonOperationContext, retry = true, privateResult = false): Promise<DeviceSession> {
   const record = await loadRecord(deviceId, protocol);
-  context?.select(record.key);
+  context?.select?.(record.key);
   context?.signal.throwIfAborted();
   const store = await storage();
   const credentials: SessionCredentials = {
@@ -286,7 +287,7 @@ async function connectSession(deviceId?: string, operations?: readonly SessionOp
     console.error(`Connecting to ${device.name}...`);
     const session = new DeviceSession(configuredDevice(device), options);
     commandDeviceIds.set(session, record.key);
-    context?.register(session);
+    context?.register?.(session);
     context?.signal.throwIfAborted();
     session.on('transportError', ({ protocol: source, error }: { protocol: ControlProtocol; error: Error }) => console.error(`${source} error: ${privateResult ? 'Control transport failed' : error.message}`));
     await session.connect();
@@ -307,9 +308,7 @@ async function cmdCommand(command: string, action?: InputAction, deviceId?: stri
   const selectedOperation = button ?? KEY_OPERATIONS[command as Key];
   if (!button && !COMMAND_SET.has(command)) throw new Error(`Unknown command: ${command}. Run "atv --help".`);
   if (action && !button && !HID_KEY_MAP[command]) throw new Error(`Action modes are not supported for ${command}`);
-  const atv = await connectSession(deviceId, [selectedOperation], undefined, context);
-  try {
-    context?.signal.throwIfAborted();
+  return withSession(deviceId, [selectedOperation], context, async atv => {
     if (button) await atv.execute(button, action);
     else await atv.sendKeyCommand(command as Key, action);
     if (!json) console.log(`Sent: ${command}`);
@@ -318,9 +317,7 @@ async function cmdCommand(command: string, action?: InputAction, deviceId?: stri
       acknowledged: button !== undefined || [Key.Play, Key.Pause, Key.Next, Key.Previous, Key.SkipForward, Key.SkipBackward].includes(command as Key),
       command, action: action ?? 'singleTap',
     } } : undefined;
-  } catch (error) { commandFailure(error, atv); } finally {
-    await atv.close();
-  }
+  });
 }
 
 /** `atv remote [device]`: interactive prompt that sends each typed key name. */
@@ -367,25 +364,19 @@ async function cmdRemote(deviceId?: string) {
 
 /** `atv state [device]`: print title, artist, album, play state, progress, and app for the current item. */
 async function cmdState(deviceId?: string, json = false, context?: JsonOperationContext): Promise<JsonCommandResult | void> {
-  const atv = await connectSession(deviceId, ['getNowPlaying'], undefined, context);
-  try {
-    context?.signal.throwIfAborted();
+  return withSession(deviceId, ['getNowPlaying'], context, async atv => {
     console.error('Requesting state...');
     const info = await atv.execute('getNowPlaying');
     if (json) return { data: playbackData(info), deviceId: commandDeviceIds.get(atv) ?? atv.device.deviceId };
     const stopped = info.playbackState === PlaybackState.Stopped;
     const idle = !info.hasPlayback && (stopped || info.playbackState === PlaybackState.Unknown);
     console.log(idle ? `Nothing playing. [${stopped ? 'Stopped' : 'Absent'}]` : info.toString());
-  } catch (error) { commandFailure(error, atv); } finally {
-    await atv.close();
-  }
+  });
 }
 
 /** `atv queue [device]`: print up to 20 items from the playback queue. */
 async function cmdQueue(deviceId?: string, json = false, context?: JsonOperationContext): Promise<JsonCommandResult | void> {
-  const atv = await connectSession(deviceId, ['requestPlaybackQueue'], undefined, context);
-  try {
-    context?.signal.throwIfAborted();
+  return withSession(deviceId, ['requestPlaybackQueue'], context, async atv => {
     console.error('Requesting playback queue...');
     const response = await atv.execute('requestPlaybackQueue', {
       location: 0,
@@ -409,16 +400,12 @@ async function cmdQueue(deviceId?: string, json = false, context?: JsonOperation
         console.log(`  ${i + 1}. ${title}`);
       });
     } else console.log('No items in playback queue.');
-  } catch (error) { commandFailure(error, atv); } finally {
-    await atv.close();
-  }
+  });
 }
 
 /** `atv artwork [device] [file]`: save 600x600 now-playing artwork (default artwork.jpg). */
 async function cmdArtwork(deviceId?: string, outputFile?: string, json = false, context?: JsonOperationContext): Promise<JsonCommandResult | void> {
-  const atv = await connectSession(deviceId, ['requestArtwork'], undefined, context);
-  try {
-    context?.signal.throwIfAborted();
+  return withSession(deviceId, ['requestArtwork'], context, async atv => {
     console.error('Requesting artwork...');
     const artwork = await atv.execute('requestArtwork', 600, 600);
     if (artwork) {
@@ -428,9 +415,7 @@ async function cmdArtwork(deviceId?: string, outputFile?: string, json = false, 
       console.log(`Artwork saved to ${filename} (${artwork.length} bytes)`);
     } else if (json) return { deviceId: commandDeviceIds.get(atv) ?? atv.device.deviceId, data: { available: false } };
     else console.log('No artwork available.');
-  } catch (error) { commandFailure(error, atv); } finally {
-    await atv.close();
-  }
+  });
 }
 
 /** `atv messages [device]`: print every incoming MRP message until Ctrl+C. */
@@ -710,8 +695,56 @@ type JsonRecord = {
 interface JsonCommandResult { data: Record<string, unknown>; deviceId?: string }
 interface JsonOperationContext {
   signal: AbortSignal;
-  select(id: string): void;
-  register(client: DeviceSession): void;
+  select?(id: string): void;
+  register?(client: DeviceSession): void;
+  prepare?(plan: CommandPlan): Promise<JsonCommandResult | void>;
+}
+
+/** Preserve safe classification when a private operation crosses human and JSON error boundaries. */
+class SafeCommandError extends Error {
+  constructor(readonly data: Record<string, unknown>) { super(data.message as string); }
+}
+
+async function withSession(device: string | undefined, operations: readonly SessionOperation[], context: JsonOperationContext | undefined,
+  execute: (atv: DeviceSession) => Promise<JsonCommandResult | void>, privateResult = false): Promise<JsonCommandResult | void> {
+  const run = async (atv: DeviceSession) => {
+    try {
+      context?.signal.throwIfAborted();
+      return await execute(atv);
+    } catch (error) {
+      commandFailure(privateResult ? new SafeCommandError(jsonError(error)) : error, atv);
+    }
+  };
+  if (context?.prepare) return context.prepare({ device, operations, run, privateResult });
+  let atv: DeviceSession | undefined;
+  try {
+    atv = await connectSession(device, operations, undefined, context, true, privateResult);
+    return await run(atv);
+  } catch (error) {
+    if (privateResult) throw new SafeCommandError(jsonError(error));
+    throw error;
+  } finally { await atv?.close(); }
+}
+
+async function cmdChain(value: string, device: string | undefined, json: boolean, context?: JsonOperationContext): Promise<JsonCommandResult | void> {
+  const steps = parseChain(value);
+  let selectedId: string | undefined;
+  const result = await runChain(steps, {
+    signal: context?.signal,
+    prepare: async (argv, signal) => {
+      let prepared: CommandPlan | undefined;
+      await main(argv, true, { signal, prepare: async plan => { prepared = plan; } });
+      if (!prepared) throw new Error('Invalid chain command');
+      return prepared;
+    },
+    connect: (operations, signal, privateResult, register) => connectSession(device, operations, undefined, {
+      signal,
+      select: id => { selectedId = id; context?.select?.(id); },
+      register: session => { register(session); context?.register?.(session); },
+    }, false, privateResult),
+  });
+  if (json) return { data: { results: result.results }, deviceId: selectedId };
+  for (const entry of result.results) console.log(JSON.stringify(entry));
 }
 
 function commandFailure(error: unknown, client: DeviceSession): never {
@@ -868,6 +901,13 @@ function playbackData(info: NowPlayingInfo): Record<string, unknown> {
 }
 
 function jsonError(error: unknown): Record<string, unknown> {
+  if (error instanceof SafeCommandError) return error.data;
+  if (error instanceof ChainFailure) {
+    const failure = error.exitCode === 130 || error.exitCode === 143
+      ? { code: 'cancelled', message: 'Command chain cancelled', signal: error.exitCode === 130 ? 'SIGINT' : 'SIGTERM' }
+      : jsonError(error.cause);
+    return { ...failure, failedIndex: error.index, results: error.results };
+  }
   const detail = error instanceof Error ? error.message : '';
   const protocol = error && typeof error === 'object' && 'errorCode' in error ? error.errorCode : undefined;
   let code = 'operation_failed';
@@ -1021,8 +1061,10 @@ async function mainJson(argv: string[]): Promise<void> {
       return;
     }
     writer.onClosed(() => cancel(1));
-    process.once('SIGINT', interrupt);
-    process.once('SIGTERM', terminate);
+    if (command !== 'chain') {
+      process.once('SIGINT', interrupt);
+      process.once('SIGTERM', terminate);
+    }
     if (command === 'scan') {
       const hosts = scanHosts(args);
       const devices = await scan({ timeout: 5000, hosts, signal: controller.signal });
@@ -1073,14 +1115,14 @@ export async function main(argv: string[], jsonInternal = false, context?: JsonO
       try {
         await mainJson(jsonArgv);
       } catch (error) {
-        process.exitCode = 1;
+        process.exitCode = error instanceof ChainFailure ? error.exitCode : 1;
         if (error instanceof JsonOutputStalledError) throw error;
         if (error instanceof JsonOutputError) return;
         const writer = new JsonLineWriter();
         const id = error && typeof error === 'object' ? commandErrorDeviceIds.get(error) : undefined;
         writer.write(jsonRecord('error', jsonArgv[0] ?? 'unknown', jsonError(error), id));
         await writer.finish();
-        process.exitCode = 1;
+        process.exitCode = error instanceof ChainFailure ? error.exitCode : 1;
       }
       return;
     }
@@ -1092,6 +1134,10 @@ export async function main(argv: string[], jsonInternal = false, context?: JsonO
     if (jsonInternal) return { data: commandCatalog() };
     console.log(commandHelp());
     return;
+  }
+  if (cmd === 'chain') {
+    argumentsFor(args, 1, 'chain <json-argv-arrays> [device]');
+    return cmdChain(args[0], args[1], jsonInternal, context);
   }
   let selectedOperation: SessionOperation;
   // Queries get a reply; every other operation ends with an unacknowledged send (HID key, `_tiC`, ...).
@@ -1264,9 +1310,7 @@ export async function main(argv: string[], jsonInternal = false, context?: JsonO
       }
     default: throw new Error(`Unknown command: ${cmd}. Run "atv --help".`);
   }
-  const atv = await connectSession(device, [selectedOperation], undefined, context, true, selectedOperation === 'getText');
-  try {
-    context?.signal.throwIfAborted();
+  return withSession(device, [selectedOperation], context, async atv => {
     const result = await operation(atv);
     // Give unacknowledged sends time to reach the TV before close() destroys the socket.
     if (waitAfterSend) await delay(postSendMs(), undefined, { signal: context?.signal });
@@ -1279,18 +1323,7 @@ export async function main(argv: string[], jsonInternal = false, context?: JsonO
     if (Array.isArray(result)) {
       for (const item of result) console.log(`${'bundleId' in item ? item.bundleId : item.id}\t${item.name}`);
     } else if (result !== undefined) console.log(result);
-  } catch (error) {
-    // RTI failures can carry field contents. Keep them out of human errors as well as JSON.
-    if (selectedOperation === 'getText') {
-      const safe = jsonError(error);
-      const failure = new Error(safe.message as string);
-      if ('protocolCode' in safe) Object.assign(failure, { errorCode: safe.protocolCode });
-      commandFailure(failure, atv);
-    }
-    commandFailure(error, atv);
-  } finally {
-    await atv.close();
-  }
+  }, selectedOperation === 'getText');
 }
 
 // Importing the CLI for tests does not execute commands or touch stored credentials.
@@ -1303,6 +1336,6 @@ if (isScript) {
     // The command has already awaited owned-transport cleanup; only the executable may force exit.
     if (error instanceof JsonOutputStalledError) process.exit(1);
     console.error(`Error: ${error instanceof Error ? error.message : String(error)}`);
-    process.exitCode = 1;
+    process.exitCode = error instanceof ChainFailure ? error.exitCode : 1;
   });
 }

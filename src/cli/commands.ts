@@ -84,7 +84,8 @@ export const COMMAND_DEFINITIONS: readonly CommandDefinition[] = [
   command('artwork', 'Save current artwork', [device, { name: 'output.jpg', required: false }], 'requestArtwork'),
   ...(['remote', 'messages', 'keyboard', 'companion-test', 'watch'] as const).map(name => command(name,
     { remote: 'Interactive remote', messages: 'Stream raw MRP messages', keyboard: 'Stream keyboard/text events', 'companion-test': 'Inspect Companion diagnostics', watch: 'Stream normalized state (JSON mode only)' }[name], [device], undefined, false)),
-  command('commands', 'List CLI syntax offline (not device capabilities)', [], undefined, false), help,
+  command('commands', 'List CLI syntax offline (not device capabilities)', [], undefined, false),
+  command('chain', 'Run 1..64 ordered argv arrays over one device session; delay uses integer 0..60000 ms (300000 ms total)', [required('json-argv-arrays'), device], undefined, false), help,
 ];
 
 export function commandDefinition(argv: readonly string[]): CommandDefinition {
@@ -99,6 +100,9 @@ export function commandDefinition(argv: readonly string[]): CommandDefinition {
 
 /** Shared group/name/arity validation; command-specific semantic validation remains in dispatch. */
 export function validateCommandSyntax(argv: readonly string[]): void {
+  // Unregistered extensions still reach dispatch; registration adds help/catalog and chain support.
+  const root = COMMAND_DEFINITIONS.find(entry => entry.name === argv[0] || entry.aliases.includes(argv[0]));
+  if (!root || root.kind === 'group' && !root.subcommands.some(entry => entry.name === argv[1])) return;
   const definition = commandDefinition(argv);
   if (['scan', 'raop-stream', 'help'].includes(argv[0])) return;
   const count = argv.length - (COMMAND_DEFINITIONS.some(entry => entry.name === argv[0] && entry.kind === 'group') ? 2 : 1);

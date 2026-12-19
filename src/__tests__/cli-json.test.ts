@@ -19,6 +19,7 @@ vi.mock('node:fs/promises', () => ({
 vi.mock('../discovery.js', () => ({ scan: vi.fn() }));
 import { main } from '../cli/index.js';
 import { scan } from '../discovery.js';
+import { DeviceSession } from '../session.js';
 
 type WriteCallback = (error?: Error | null) => void;
 interface RecordLine { type: string; command: string; deviceId?: string; data: Record<string, unknown> }
@@ -64,6 +65,140 @@ it('lists stable nested command syntax offline without loading credentials or co
   lines = [];
   await main(['--json', 'commands']);
   expect(records()[0].data).toEqual(data);
+});
+
+it('runs ordered quoted arguments and delays over one selected session', async () => {
+  input.companion = true;
+  const order: string[] = [];
+  vi.spyOn(AppleTV.prototype, 'setText').mockImplementation(async text => { order.push(text); return text; });
+  vi.spyOn(AppleTV.prototype, 'getText').mockImplementation(async () => { order.push('read'); return 'quote \" and\n秘密'; });
+  await main(['--json', 'chain', JSON.stringify([['text', 'set', 'quote \" and\n秘密'], ['delay', '0'], ['text', 'get']]), 'DEV']);
+  expect(order).toEqual(['quote \" and\n秘密', 'read']);
+  expect(records()).toMatchObject([{ type: 'result', deviceId: 'device', data: { results: [
+    { index: 0, command: 'text', data: { value: 'quote \" and\n秘密' } },
+    { index: 1, command: 'delay', data: { milliseconds: 0 } },
+    { index: 2, command: 'text', data: { value: 'quote \" and\n秘密' } },
+  ] } }]);
+  expect(scan).toHaveBeenCalledOnce();
+  expect(AppleTV.prototype.connectCompanion).toHaveBeenCalledOnce();
+  expect(AppleTV.prototype.close).toHaveBeenCalledOnce();
+});
+
+it.each([
+  [['command', 'up'], ['seek', 'invalid']],
+  [['command', 'up'], ['watch']],
+  [['command', 'up'], ['delay', '60001']],
+  [['command', 'up'], ['text', 'get', 'another-device']],
+  [['command', 'up'], ['chain', '[]']],
+])('validates every later chain step before I/O: %j', async (...steps) => {
+  await main(['--json', 'chain', JSON.stringify(steps)]);
+  expect(records()).toMatchObject([{ type: 'error', data: { failedIndex: 1, results: [] } }]);
+  expect(scan).not.toHaveBeenCalled();
+  expect(AppleTV.prototype.connect).not.toHaveBeenCalled();
+});
+
+it('stops at the first failed chain operation without replay or later dispatch', async () => {
+  input.companion = true;
+  vi.spyOn(AppleTV.prototype, 'setText').mockResolvedValue('first');
+  vi.spyOn(AppleTV.prototype, 'getText').mockRejectedValue(new Error('No text field is focused'));
+  await main(['--json', 'chain', JSON.stringify([['text', 'set', 'first'], ['text', 'get'], ['text', 'set', 'last']])]);
+  expect(records()).toMatchObject([{ type: 'error', data: {
+    code: 'text_unfocused', failedIndex: 1, results: [{ index: 0, data: { value: 'first' } }],
+  } }]);
+  expect(AppleTV.prototype.setText).toHaveBeenCalledOnce();
+  expect(AppleTV.prototype.close).toHaveBeenCalledOnce();
+  expect(process.exitCode).toBe(1);
+});
+
+it('stops a chain when the session disconnects during a delay', async () => {
+  let session: DeviceSession | undefined;
+  vi.spyOn(DeviceSession.prototype, 'connect').mockImplementation(async function (this: DeviceSession) { session = this; });
+  vi.spyOn(DeviceSession.prototype, 'close').mockResolvedValue(undefined);
+  vi.spyOn(DeviceSession.prototype, 'execute').mockResolvedValue(undefined as never);
+  const running = main(['--json', 'chain', JSON.stringify([['delay', '60000'], ['stop']])]);
+  await vi.waitFor(() => expect(session).toBeDefined());
+  session!.emit('connection', { protocol: 'mrp', state: 'lost' });
+  await running;
+  expect(records()).toMatchObject([{ type: 'error', data: { code: 'transport_error', failedIndex: 0, results: [] } }]);
+  expect(DeviceSession.prototype.execute).not.toHaveBeenCalled();
+  expect(DeviceSession.prototype.close).toHaveBeenCalled();
+});
+
+it.each([['SIGINT', 130], ['SIGTERM', 143]] as const)('interrupts a chain with %s and cleans up', async (signal, status) => {
+  input.companion = true;
+  vi.spyOn(AppleTV.prototype, 'getText').mockResolvedValue('ready');
+  const listeners = process.listenerCount(signal);
+  const running = main(['--json', 'chain', JSON.stringify([['text', 'get'], ['delay', '60000'], ['text', 'get']])]);
+  await vi.waitFor(() => expect(AppleTV.prototype.getText).toHaveBeenCalledOnce());
+  process.emit(signal);
+  await running;
+  expect(records()).toMatchObject([{ type: 'error', data: { code: 'cancelled', signal, failedIndex: 1, results: [{ index: 0 }] } }]);
+  expect(AppleTV.prototype.getText).toHaveBeenCalledOnce();
+  expect(AppleTV.prototype.close).toHaveBeenCalledOnce();
+  expect(process.listenerCount(signal)).toBe(listeners);
+  expect(process.exitCode).toBe(status);
+});
+
+it('opens required MRP and Companion providers once for a mixed chain', async () => {
+  input.companion = true;
+  vi.spyOn(AppleTV.prototype, 'stop').mockResolvedValue(undefined);
+  vi.spyOn(AppleTV.prototype, 'setText').mockResolvedValue('--json');
+  await main(['--json', 'chain', JSON.stringify([['stop'], ['text', 'set', '--json'], ['stop']])]);
+  expect(records()[0]).toMatchObject({ type: 'result', data: { results: [
+    { index: 0, command: 'stop' }, { index: 1, data: { value: '--json' } }, { index: 2, command: 'stop' },
+  ] } });
+  expect(scan).toHaveBeenCalledOnce();
+  expect(AppleTV.prototype.connect).toHaveBeenCalledOnce();
+  expect(AppleTV.prototype.connectCompanion).toHaveBeenCalledOnce();
+  expect(AppleTV.prototype.stop).toHaveBeenCalledTimes(2);
+  expect(AppleTV.prototype.close).toHaveBeenCalledTimes(2);
+});
+
+it('preflights all required pairings before dispatching earlier chain commands', async () => {
+  vi.spyOn(AppleTV.prototype, 'stop').mockResolvedValue(undefined);
+  await main(['--json', 'chain', JSON.stringify([['stop'], ['text', 'get']])]);
+  expect(records()).toMatchObject([{ type: 'error', data: { code: 'credentials_unavailable', failedIndex: 0, results: [] } }]);
+  expect(scan).not.toHaveBeenCalled();
+  expect(AppleTV.prototype.stop).not.toHaveBeenCalled();
+});
+
+it.each(['not JSON', '[]', '[["delay","1"]]', '[["delay","-1"],["stop"]]', '[["delay","1.5"],["stop"]]',
+  JSON.stringify([...Array.from({ length: 6 }, () => ['delay', '60000']), ['stop']]),
+  JSON.stringify(Array.from({ length: 65 }, () => ['stop'])),
+])('rejects malformed or unbounded chains offline: %s', async chain => {
+  await main(['--json', 'chain', chain]);
+  expect(records()).toMatchObject([{ type: 'error', data: { code: 'invalid_arguments' } }]);
+  expect(scan).not.toHaveBeenCalled();
+});
+
+it('cancels an in-flight chain operation and never dispatches the next one', async () => {
+  input.companion = true;
+  let started = false;
+  vi.spyOn(AppleTV.prototype, 'getText').mockImplementation(() => { started = true; return new Promise(() => {}); });
+  vi.spyOn(AppleTV.prototype, 'setText');
+  const running = main(['--json', 'chain', JSON.stringify([['text', 'get'], ['text', 'set', 'never']])]);
+  await vi.waitFor(() => expect(started).toBe(true));
+  process.emit('SIGINT');
+  await running;
+  expect(records()).toMatchObject([{ type: 'error', data: { code: 'cancelled', failedIndex: 0, results: [] } }]);
+  expect(AppleTV.prototype.setText).not.toHaveBeenCalled();
+  expect(AppleTV.prototype.close).toHaveBeenCalledOnce();
+  expect(process.exitCode).toBe(130);
+});
+
+it('interrupts chain setup and closes the already-created transport', async () => {
+  input.companion = true;
+  let connecting = false;
+  vi.mocked(AppleTV.prototype.connectCompanion).mockImplementation(() => { connecting = true; return new Promise(() => {}); });
+  vi.spyOn(AppleTV.prototype, 'getText');
+  const running = main(['--json', 'chain', JSON.stringify([['text', 'get']])]);
+  await vi.waitFor(() => expect(connecting).toBe(true));
+  process.emit('SIGINT');
+  await running;
+  expect(records()).toMatchObject([{ type: 'error', data: { code: 'cancelled', failedIndex: 0, results: [] } }]);
+  expect(AppleTV.prototype.getText).not.toHaveBeenCalled();
+  expect(AppleTV.prototype.close).toHaveBeenCalledOnce();
+  expect(process.exitCode).toBe(130);
 });
 
 it('writes a typed empty scan result without human progress', async () => {
@@ -176,6 +311,14 @@ it('rejects a text read without Companion credentials before discovery', async (
   await main(['--json', 'text', 'get']);
   expect(records()).toMatchObject([{ type: 'error', data: { code: 'credentials_unavailable' } }]);
   expect(scan).not.toHaveBeenCalled();
+});
+
+it('retains safe transport classification for a failed private text read', async () => {
+  input.companion = true;
+  vi.spyOn(AppleTV.prototype, 'getText').mockRejectedValue(new Error('Connection closed: private field contents'));
+  await main(['--json', 'text', 'get']);
+  expect(records()).toMatchObject([{ type: 'error', data: { code: 'transport_error' } }]);
+  expect(lines.join('')).not.toContain('private field contents');
 });
 
 it('does not mistake unavailable Companion for an empty field', async () => {
