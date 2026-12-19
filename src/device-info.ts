@@ -37,11 +37,11 @@ function mac(value: unknown): string | undefined {
   return input && /^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(input) ? input.toUpperCase() : undefined;
 }
 /** Empty/invalid values remain unknown; an AirPlay source version is not an OS version. */
-export function advertisedDeviceInfo(rawModel: string, airplay: Readonly<Record<string, string>> = {}, mrp: Readonly<Record<string, string>> = {}): DeviceInfoSnapshot {
+export function advertisedDeviceInfo(rawModel: string, airplay: Readonly<Record<string, string>> = {}, mrp: Readonly<Record<string, string>> = {}, raopHardwareAddress?: string): DeviceInfoSnapshot {
   const model = text(rawModel);
   return deviceInfoSnapshot({ rawModel: model, friendlyModel: model ? MODELS[model] : undefined,
     osFamily: os(model), version: text(airplay.osvers), build: text(mrp.systembuildversion),
-    hardwareAddress: mac(airplay.deviceid), outputIdentifier: text(airplay.psi) });
+    hardwareAddress: mac(airplay.deviceid) ?? mac(mrp.macaddress) ?? mac(raopHardwareAddress), outputIdentifier: text(airplay.psi) });
 }
 /** Field-level precedence: authenticated nonempty evidence wins; absent fields retain advertisements. */
 export function deviceInfoSnapshot(advertised: DeviceInfoFields, authenticated: DeviceInfoFields = {}): DeviceInfoSnapshot {
