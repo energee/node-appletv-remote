@@ -18,6 +18,35 @@ beforeAll(() => {
 }, 60000);
 afterAll(() => { if (directory) rmSync(directory, { recursive: true, force: true }); });
 
+it('sorts the offline timeline stably and never renders untrusted strings', () => {
+  const timestamp = '2026-02-03T12:00:00.000Z';
+  const secret = '\x1b[2J<private>https://private/?token=secret';
+  const event = { timestamp, version: 1, type: 'event', command: 'connection', deviceId: secret,
+    data: { state: 'connected', transport: 'mrp', message: secret } };
+  const input = ['x'.repeat(2 ** 20 + 1), '{', JSON.stringify({ ...event, version: 9 }),
+    JSON.stringify({ ...event, timestamp: '2026-02-04T00:00:00Z', command: secret, data: { state: secret } }),
+    JSON.stringify(event), JSON.stringify({ ...event, command: 'text', data: { value: secret } })].join('\n');
+  const result = spawnSync(process.execPath, [executable, 'log', '-'], { input, encoding: 'utf8' });
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout).toBe(`${timestamp}\tevent\tconnection\tmrp\tconnected\n` +
+    `${timestamp}\tevent\ttext\t-\t-\n2026-02-04T00:00:00.000Z\tevent\tother\t-\t-\n` +
+    'Skipped 3 invalid, oversized or unsupported records\n');
+});
+
+it('combines inclusive time, source, event and error filters on file captures', () => {
+  const path = join(directory, 'capture.jsonl');
+  const time = '2026-01-01T00:00:00Z';
+  const event = { version: 1, type: 'event', timestamp: time, command: 'connection-error',
+    data: { transport: 'companion', code: 'transport_error' } };
+  writeFileSync(path, [event, { ...event, type: 'error' }, { ...event, command: 'connection' },
+    { ...event, timestamp: '2026-01-01T00:00:01Z' }, { ...event, data: { source: 'mrp' } }]
+    .map(record => JSON.stringify(record)).join('\r\n'));
+  const result = spawnSync(process.execPath, [executable, 'log', path, '--errors', '--event', 'connection-error',
+    '--protocol', 'companion', '--from', time, '--to', time], { encoding: 'utf8' });
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout).toBe('2026-01-01T00:00:00.000Z\tevent\tconnection-error\tcompanion\ttransport_error\n');
+});
+
 it('runs help through an npm-style symlink', () => {
   const result = spawnSync(process.execPath, [executable, '--help'], { encoding: 'utf8' });
   expect(result.status).toBe(0);

@@ -56,6 +56,31 @@ atv raop-stream 192.168.1.20 https://example.test/track.mp3
 atv raop-stream 192.168.1.20 pcm:https://example.test/track.pcm # explicit remote raw PCM
 atv raop-stream 192.168.1.20 track.flac --device "Family Room" # existing AirPlay HAP pairing
 ```
+## Offline log viewer
+
+```bash
+atv --json watch > private.jsonl   # stop with Ctrl+C; keep this file private
+atv log private.jsonl --event playback --from 2026-01-01T00:00:00Z
+atv log --protocol companion < private.jsonl
+atv log private.jsonl --errors
+```
+
+`atv log [file|-]` reads a file or standard input until EOF, **without contacting a
+device**. It sorts by timestamp, preserving input order on ties. Output columns
+are UTC time, record type, command, protocol and state/error code. Only known
+labels are shown; `other` and `-` indicate unknown or omitted data. For example:
+
+```text
+2026-01-02T10:00:00.000Z	event	connection	companion	connected
+```
+
+Filters combine. `--from` and `--to` accept inclusive UTC timestamps ending
+in `Z`; `--protocol` only matches explicit transport, source or protocol fields.
+`--event` selects a watch event name. `--errors` includes `connection-error`.
+Malformed records, unknown versions and lines over 1 MiB are skipped and counted.
+Narrow the time window if more than 250,000 records match. Review timestamps
+and activity before sharing the summary; never share the raw capture.
+
 ## JSON Lines mode
 
 Prefix a supported command with `--json` to receive only UTF-8 JSON Lines on stdout. Diagnostics remain on stderr. Every line is one object with `version: 1`, `type` (`result`, `event`, or `error`), `command`, ISO-8601 `timestamp`, optional selected `deviceId`, and a typed `data` object:
