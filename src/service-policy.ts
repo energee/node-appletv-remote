@@ -13,6 +13,13 @@ function flags(value: string | undefined): bigint | undefined {
   return value !== undefined && /^(?:0x)?[\da-f]+$/i.test(value) ? BigInt(`0x${value.replace(/^0x/i, '')}`) : undefined;
 }
 
+/** Alias fields must agree on the requirement, not necessarily on unrelated status bits. */
+function flagEvidence(values: readonly (bigint | undefined)[], mask: bigint): boolean | undefined {
+  if (!values.length || values[0] === undefined) return undefined;
+  const set = !!(values[0] & mask);
+  return values.every(value => value !== undefined && !!(value & mask) === set) ? set : undefined;
+}
+
 /** Interpret known TXT evidence only. Missing or ambiguous advertisements remain unknown. */
 export function servicePolicy(protocol: ServiceProtocol, txt: Readonly<Record<string, string>>, enabled: boolean | 'unknown' = 'unknown'): ServicePolicy {
   const policy: ServicePolicy = { protocol, pairing: 'unknown', password: 'unknown', enabled };
@@ -29,16 +36,16 @@ export function servicePolicy(protocol: ServiceProtocol, txt: Readonly<Record<st
   } else {
     const advertised = [txt.sf, txt.flags].filter((value): value is string => value !== undefined);
     const parsed = advertised.map(flags);
-    const valid = parsed.length > 0 && parsed.every(value => value !== undefined);
-    const combined = parsed.reduce<bigint>((result, value) => result | (value ?? 0n), 0n);
+    const pairingRequired = flagEvidence(parsed, 0x208n);
+    const passwordRequired = flagEvidence(parsed, 0x80n);
     const pw = txt.pw?.toLowerCase();
-    if (pw === 'true' || parsed.some(value => value !== undefined && !!(value & 0x80n))) policy.password = 'required';
-    else if ((pw === undefined || pw === 'false') && valid) policy.password = 'not-required';
+    if (pw === 'true' || passwordRequired === true) policy.password = 'required';
+    else if ((pw === undefined || pw === 'false') && passwordRequired === false) policy.password = 'not-required';
     else if (pw === 'false' && !advertised.length) policy.password = 'not-required';
     if (txt.acl === '1') policy.pairing = 'disabled';
     else if (txt.act === '2' || /^Mac\d+,\d+$/.test(txt.model ?? txt.am ?? '')) policy.pairing = 'unsupported';
     else if ((txt.acl !== undefined && txt.acl !== '0') || (txt.act !== undefined && txt.act !== '0')) policy.pairing = 'unknown';
-    else if (valid) policy.pairing = combined & 0x208n ? 'mandatory' : 'not-needed';
+    else if (pairingRequired !== undefined) policy.pairing = pairingRequired ? 'mandatory' : 'not-needed';
   }
   return policy;
 }
