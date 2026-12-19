@@ -72,12 +72,14 @@ export class ArtworkCache {
   private readonly entries = new Map<string, ArtworkResult>();
   private bytes = 0;
   private scope?: string;
+  private generation = 0;
   private lifetime = new AbortController();
 
   /** Scope includes the selected app/player/item. No known item means no cache reuse. */
   select(scope: string | undefined): void {
     if (scope === this.scope) return;
     this.scope = scope;
+    this.generation++;
     this.entries.clear();
     this.bytes = 0;
   }
@@ -105,6 +107,7 @@ export class ArtworkCache {
       return { ...cached, bytes: Buffer.from(cached.bytes) };
     }
     const initialScope = this.scope;
+    const initialGeneration = this.generation;
     // Node 20 does not provide Promise.withResolvers.
     let abort!: () => void;
     const cancelled = new Promise<never>((_resolve, reject) => {
@@ -114,8 +117,8 @@ export class ArtworkCache {
     try {
       const item = await Promise.race([load(width, height), cancelled]);
       signal.throwIfAborted();
-      if (initialScope !== undefined && initialScope !== this.scope) throw new Error('Artwork item changed during request');
-      const loadedScope = this.scope;
+      if (initialScope !== undefined && initialGeneration !== this.generation) throw new Error('Artwork item changed during request');
+      const loadedGeneration = this.generation;
       if (!item) return null;
       const metadata = item.metadata && typeof item.metadata === 'object' ? item.metadata as Record<string, unknown> : {};
       const data = item.artworkData;
@@ -129,7 +132,7 @@ export class ArtworkCache {
         source = 'url';
       }
       signal.throwIfAborted();
-      if (loadedScope !== this.scope) throw new Error('Artwork item changed during request');
+      if (loadedGeneration !== this.generation) throw new Error('Artwork item changed during request');
       if (!bytes || !info) return null;
       for (const dimension of ['width', 'height'] as const) {
         const value = item[dimension === 'width' ? 'artworkDataWidth' : 'artworkDataHeight'] ?? metadata[dimension === 'width' ? 'artworkDataWidth' : 'artworkDataHeight'];
