@@ -988,7 +988,10 @@ async function cmdJsonWatch(deviceId: string | undefined, writer: JsonLineWriter
             emit('connection', { transport: protocol === 'airplay' ? 'mrp' : protocol, state: 'connected' });
           }
         });
-        listen('transportError', ({ error, protocol }: { error: Error; protocol: ControlProtocol }) => emit('connection-error', jsonError(error), `${protocol}-error`));
+        listen('transportError', ({ error, protocol }: { error: Error; protocol: ControlProtocol }) => {
+          const transport = protocol === 'airplay' ? 'mrp' : protocol;
+          emit('connection-error', { ...jsonError(error), transport }, `${protocol}-error`);
+        });
         listen('nowPlaying', (info: NowPlayingInfo) => { observedPlayback = true; emit('playback', playbackData(info), 'playback'); });
         listen('volume', (volume: number | undefined) => {
           observedVolume = true;

@@ -202,7 +202,9 @@ it('emits initial unknowns, normalized updates and a single last unexpected-loss
   tv!.emit('nowPlaying', new NowPlayingInfo({ hasPlayback: true, playbackState: PlaybackState.Paused }, {
     title: 'Changed', mediaType: MediaType.Video, seasonNumber: 0, uniqueIdentifier: '9007199254740993',
   }));
-  tv!.emit('volume', 32.5); tv!.emit('close');
+  tv!.emit('volume', 32.5);
+  tv!.emit('error', new Error('ECONNRESET private-address'));
+  tv!.emit('close');
   await watching;
   const result = records();
   expect(result.find(record => record.command === 'playback')).toMatchObject({ data: { state: 'unknown' } });
@@ -210,6 +212,9 @@ it('emits initial unknowns, normalized updates and a single last unexpected-loss
   expect(result.find(record => record.data.title === 'Changed')).toMatchObject({ data: {
     playbackState: 'paused', mediaType: 'video', seasonNumber: 0, uniqueIdentifier: '9007199254740993',
   } });
+  expect(result.find(record => record.command === 'connection-error')?.data).toEqual({
+    transport: 'mrp', code: 'transport_error', message: 'Control transport failed',
+  });
   expect(result.at(-1)).toMatchObject({ command: 'connection-close', data: { intentional: false, transport: 'mrp' } });
   expect(result.filter(record => record.command === 'connection-close')).toHaveLength(1);
   expect(process.exitCode).toBe(1);

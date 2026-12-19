@@ -76,7 +76,9 @@ labels are shown; `other` and `-` indicate unknown or omitted data. For example:
 
 Filters combine. `--from` and `--to` accept inclusive UTC timestamps ending
 in `Z`; `--protocol` only matches explicit transport, source or protocol fields.
-`--event` selects a watch event name. `--errors` includes `connection-error`.
+`--event` selects a watch event name. `--errors` includes `connection-error`
+and unexpected `connection-close` events. Captures made before watch errors
+included the transport cannot match those errors with `--protocol`.
 Malformed records, unknown versions and lines over 1 MiB are skipped and counted.
 Narrow the time window if more than 250,000 records match. Review timestamps
 and activity before sharing the summary; never share the raw capture.
@@ -156,7 +158,7 @@ can be absent independently; a Companion-only watch does not fabricate MRP state
 | `output-devices` | `{"devices":[{"id":"psi-uuid","name":"Speaker"}],"state":"known"}`; unobserved devices are `null`, not an invented empty array |
 | `power` | `{"state":"off"}`; with neither MRP nor Companion it reports `{"state":"unknown","available":false}` |
 | `text-focus` | `{"state":"focused"}`; initially `"unknown"` until observed; an unavailable provider has `available: false` |
-| `connection-error` | `{"code":"protocol_error","message":"Device rejected the operation","protocolCode":7}` |
+| `connection-error` | `{"transport":"mrp","code":"protocol_error","message":"Device rejected the operation","protocolCode":7}` |
 | `connection-close` | `{"intentional":false,"transport":"companion"}` |
 | `watch-close` | `{"reason":"signal","signal":"SIGINT","intentional":true}` |
 

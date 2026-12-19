@@ -47,6 +47,18 @@ it('combines inclusive time, source, event and error filters on file captures', 
   expect(result.stdout).toBe('2026-01-01T00:00:00.000Z\tevent\tconnection-error\tcompanion\ttransport_error\n');
 });
 
+it('shows only unexpected disconnects in error views and skips impossible dates', () => {
+  const timestamp = '2026-03-02T00:00:00Z';
+  const event = { version: 1, type: 'event', timestamp, command: 'connection-close',
+    data: { transport: 'mrp', intentional: false } };
+  const input = [event, { ...event, data: { ...event.data, intentional: true } },
+    { ...event, timestamp: '2026-02-30T00:00:00Z' }].map(record => JSON.stringify(record)).join('\n');
+  const result = spawnSync(process.execPath, [executable, 'log', '--errors', '--protocol', 'mrp'], { input, encoding: 'utf8' });
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout).toBe('2026-03-02T00:00:00.000Z\tevent\tconnection-close\tmrp\t-\n' +
+    'Skipped 1 invalid, oversized or unsupported records\n');
+});
+
 it('runs help through an npm-style symlink', () => {
   const result = spawnSync(process.execPath, [executable, '--help'], { encoding: 'utf8' });
   expect(result.status).toBe(0);

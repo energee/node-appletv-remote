@@ -12,7 +12,9 @@ const states = new Set(`connected unavailable unknown known playing paused stopp
 
 function timestamp(value: unknown): number {
   if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(value)) return NaN;
-  return Date.parse(value);
+  const time = Date.parse(value);
+  // Date.parse normalizes impossible dates such as February 30 into March.
+  return new Date(time).getUTCDate() === Number(value.slice(8, 10)) ? time : NaN;
 }
 
 function filters(args: string[]) {
@@ -77,9 +79,11 @@ async function* timeline(input: AsyncIterable<Buffer>, options: ReturnType<typeo
       continue;
     }
     const protocol = data.transport ?? data.source ?? data.protocol;
+    const failed = type === 'error' || (type === 'event' &&
+      (command === 'connection-error' || (command === 'connection-close' && data.intentional === false)));
     if (time < options.from || time > options.to || (options.protocol && options.protocol !== protocol)
         || (options.event && (type !== 'event' || options.event !== command))
-        || (options.errors && type !== 'error' && command !== 'connection-error')) continue;
+        || (options.errors && !failed)) continue;
     // Only known vocabulary may reach the terminal. Never echo arbitrary JSON,
     // device names, errors, paths, user-entered text or unknown command strings.
     const state = data.code ?? data.playbackState ?? data.state;
