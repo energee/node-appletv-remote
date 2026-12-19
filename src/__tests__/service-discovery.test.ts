@@ -37,6 +37,25 @@ it('normalizes joined advertisements with stable source precedence', async () =>
   expect(device.airplayPsi).toBe('output');
   expect(device.deviceId).toBe('aa:bb:cc:dd:ee:ff');
 });
+it('uses standalone MRP model and MAC evidence without inventing AirPlay metadata', async () => {
+  const pending = scan({ timeout: 10 });
+  callbacks.get('mediaremotetv')!({ name: 'TV', addresses: ['192.0.2.50'], port: 49152, txt: { UniqueIdentifier: 'mrp-id', ModelName: 'AppleTV6,2', MacAddress: 'aa:bb:cc:dd:ee:ff', SystemBuildVersion: '18K802' } });
+  await vi.advanceTimersByTimeAsync(10);
+  const [device] = await pending;
+  expect(device.deviceInfo).toMatchObject({ rawModel: 'AppleTV6,2', friendlyModel: 'Apple TV 4K (1st generation)', hardwareAddress: 'AA:BB:CC:DD:EE:FF', build: '18K802' });
+  expect(device.deviceInfo.outputIdentifier).toBeUndefined();
+  expect(device.port).toBe(0);
+});
+it('uses a standalone RAOP instance MAC as hardware evidence, not an output identifier', async () => {
+  const pending = scan({ timeout: 10 });
+  callbacks.get('raop')!({ name: 'AABBCCDDEEFF@Speaker', addresses: ['192.0.2.51'], port: 5000, txt: { am: 'AudioAccessory5,1' } });
+  await vi.advanceTimersByTimeAsync(10);
+  const [device] = await pending;
+  expect(device.deviceInfo).toMatchObject({ rawModel: 'AudioAccessory5,1', friendlyModel: 'HomePod mini', hardwareAddress: 'AA:BB:CC:DD:EE:FF', sources: { hardwareAddress: 'advertised' } });
+  expect(device.deviceInfo.outputIdentifier).toBeUndefined();
+  expect(device.deviceId).toBe('AA:BB:CC:DD:EE:FF');
+  expect(device.airplayPsi).toBeUndefined();
+});
 it('exposes the AirPlay psi as the output-routing identifier', async () => {
   const pending = scan({ timeout: 10 });
   callbacks.get('airplay')!({ name: 'Speaker', addresses: ['192.0.2.40'], port: 7000, txt: { deviceid: 'DA:92:F3:26:15:13', pi: 'dea389db-fc26-4277-901c-acff208c0b18', psi: 'DA92F326-1513-45C3-8B1D-25E95F4DC7F2' } });
