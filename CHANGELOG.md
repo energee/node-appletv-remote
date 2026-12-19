@@ -8,6 +8,12 @@
   Forward seeks during HLS playback and backward seeks while paused were verified on
   Apple TV 4K (AppleTV6,2) running tvOS 26.6.1. Check `getStatus()` to confirm the jump (#44).
 
+### Hardware verification
+
+- Companion-only sleep, wake, repeated power commands and Home after wake were verified
+  on Apple TV 4K (AppleTV6,2) running tvOS 26.6.1 (#84). The earlier sleep failure
+  on tvOS 26.6 did not recur. No power command behavior changed.
+
 ### Fixed
 
 - Companion pair-setup works on tvOS 27. The Apple TV now answers M1 with an empty `0x01` frame

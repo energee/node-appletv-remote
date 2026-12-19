@@ -217,10 +217,10 @@ AirPods. Use the physical volume control rather than repeating the command.
 
 Companion setup registers the remote service before TVRC and RTI initialization,
 then subscribes to media events. Power sends release-only Wake 13 / Sleep 12 requests.
-On AppleTV6,2 / recorded tvOS 26.6, native wake changed Off to On and repeated wake
-stayed On. Sleep was acknowledged but fetched On after five seconds; the operator
-reported On at follow-up. Full power interoperability is not claimed. Use `power`
-or `watch` for observations rather than treating command completion as a state change.
+On AppleTV6,2 running tvOS 26.6.1, Companion-only sleep and wake worked in two
+supervised cycles. Repeating either command left the device in the requested state.
+An earlier tvOS 26.6 sleep request was acknowledged but left the device awake.
+Use `power` or `watch` to check the result rather than relying on command completion.
 
 Output IDs must be the receiver's AirPlay **`psi`** UUID, which `atv scan` prints as `psi=...`; its `deviceid` (MAC) and `pi` are ignored by the TV and time out after five seconds. Comma-separated IDs are trimmed and must be unique and nonblank (checked before connecting). `output add/remove/set` print the confirmed selected outputs afterward; `atv output set ""` is rejected, so the CLI cannot clear all outputs.
 
