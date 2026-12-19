@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { HAPCredentials } from '../auth/types.js';
+import type * as NodeFs from 'node:fs';
 
 vi.mock('node:timers/promises', () => ({
   setTimeout: (ms: number, value: unknown, options?: { signal?: AbortSignal }) => new Promise((resolve, reject) => {
@@ -12,10 +13,19 @@ vi.mock('node:timers/promises', () => ({
 const input = vi.hoisted(() => ({
   protocol: 'airplay', reject: false, stopped: false,
   constructed: [] as { host: string; port: number; credentials: HAPCredentials }[],
-  play: vi.fn(), close: vi.fn(), load: vi.fn(),
+  play: vi.fn(), playFile: vi.fn(), close: vi.fn(), load: vi.fn(), fileOpen: vi.fn(), fileClose: vi.fn(),
+  missingFile: false,
 }));
-vi.mock('node:fs', () => ({ realpathSync: (path: string) => path, existsSync: () => true, readFileSync: vi.fn(), writeFileSync: vi.fn() }));
+vi.mock('node:fs', async importOriginal => ({
+  ...(await importOriginal<typeof NodeFs>()),
+  realpathSync: (path: string) => path, existsSync: () => true, readFileSync: vi.fn(), writeFileSync: vi.fn(),
+}));
 vi.mock('node:fs/promises', () => ({
+  open: async (path: string) => {
+    input.fileOpen(path);
+    if (input.missingFile) throw new Error('ENOENT: private local path');
+    return { stat: async () => ({ isFile: () => true }), close: async () => { input.fileClose(); } };
+  },
   readFile: async () => {
     input.load();
     return JSON.stringify({ version: 1, devices: [{ key: 'device', aliases: ['device'], credentials: {
@@ -28,6 +38,10 @@ vi.mock('../airplay-playback.js', () => ({ AirPlayPlaybackSession: class {
   constructor(host: string, port: number, credentials: HAPCredentials) { input.constructed.push({ host, port, credentials }); }
   get state() { return input.stopped ? 'stopped' : 'playing'; }
   async playUrl(url: string, position: number) { input.play(url, position); if (input.reject) throw new Error('private URL and credential-secret'); }
+  async playFile(path: string, position: number, options: { address?: string }) {
+    input.playFile(path, position, options);
+    if (input.reject) throw new Error('private temporary access URL');
+  }
   async getStatus() { return { state: 'playing' }; }
   close() { input.close(); }
 } }));
@@ -36,7 +50,7 @@ import { scan } from '../discovery.js';
 
 let lines: string[];
 beforeEach(() => {
-  input.protocol = 'airplay'; input.reject = false; input.stopped = false; input.constructed = [];
+  input.protocol = 'airplay'; input.reject = false; input.stopped = false; input.constructed = []; input.missingFile = false;
   lines = []; vi.clearAllMocks(); vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); process.exitCode = undefined;
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -90,6 +104,60 @@ it('reports rejected playback without leaking the source or protocol message', a
   expect(records()).toMatchObject([{ type: 'error', deviceId: 'device', data: { code: 'playback_failed', accepted: false, observedPlayback: false } }]);
   expect(input.close).toHaveBeenCalled();
   expect(lines.join('')).not.toMatch(/password|token|private|credential-secret/);
+});
+
+it('routes paths with spaces to playFile and retains its owner until receiver completion', async () => {
+  const path = '/media/a movie with spaces.mp4';
+  const pending = main(['--json', 'play-file', path, 'DEV', '--position', '2.5', '--address', '192.0.2.10']);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(input.fileOpen).toHaveBeenCalledWith(path);
+  expect(input.fileClose).toHaveBeenCalledOnce();
+  expect(input.playFile).toHaveBeenCalledWith(path, 2.5, { address: '192.0.2.10' });
+  expect(input.play).not.toHaveBeenCalled();
+  expect(input.close).not.toHaveBeenCalled();
+  input.stopped = true;
+  await vi.advanceTimersByTimeAsync(500);
+  await pending;
+  expect(records().at(-1)).toMatchObject({ type: 'result', command: 'play-file', data: { accepted: true, observedPlayback: true, reason: 'completed' } });
+  expect(input.close).toHaveBeenCalled();
+  expect(lines.join('')).not.toMatch(/movie|temporary|http/);
+});
+
+it('rejects missing local files before credential loading, discovery or creating a playback session', async () => {
+  input.missingFile = true;
+  await main(['--json', 'play-file', '/private/missing movie.mp4']);
+  expect(records()).toMatchObject([{ type: 'error', data: { code: 'invalid_media_file', accepted: false, observedPlayback: false } }]);
+  expect(input.load).not.toHaveBeenCalled();
+  expect(scan).not.toHaveBeenCalled();
+  expect(input.constructed).toEqual([]);
+  expect(lines.join('')).not.toContain('/private');
+});
+
+it('validates the selected receiver before creating a local playback listener', async () => {
+  await main(['--json', 'play-file', '/media/movie.mp4', 'no-such-device']);
+  expect(input.playFile).not.toHaveBeenCalled();
+  expect(input.constructed).toEqual([]);
+  expect(scan).not.toHaveBeenCalled();
+  expect(input.fileClose).toHaveBeenCalledOnce();
+});
+
+it('closes a rejected local playback without logging temporary access URLs', async () => {
+  input.reject = true;
+  await main(['--json', 'play-file', '/media/movie.mp4']);
+  expect(records()).toMatchObject([{ type: 'error', data: { code: 'playback_failed', accepted: false } }]);
+  expect(input.close).toHaveBeenCalled();
+  expect(lines.join('')).not.toContain('temporary');
+});
+
+it('cancels local playback through the JSON owner and closes its session', async () => {
+  const pending = main(['--json', 'play-file', '/media/movie.mp4']);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(input.playFile).toHaveBeenCalledOnce();
+  process.emit('SIGINT');
+  await pending;
+  expect(records().at(-1)).toMatchObject({ type: 'error', data: { code: 'cancelled' } });
+  expect(input.close).toHaveBeenCalled();
+  expect(process.exitCode).toBe(130);
 });
 
 it('cancels JSON playback during startup and removes its process handlers', async () => {

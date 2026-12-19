@@ -20,6 +20,8 @@ atv --help                       # complete syntax and available keys
 # AirPlay media playback (requires atv pair; owns a separate session)
 atv play-url https://media.example/master.m3u8 "Living Room" --position 12.5
 atv --json play-url https://media.example/master.m3u8 --startup-timeout 20 --timeout 3600
+atv play-file "/media/a movie.mp4" "Living Room" --address 192.168.1.10
+atv --json play-file "/media/a movie.mp4" --startup-timeout 20
 
 # AirPlay/MRP-only operations
 atv stop [deviceId]
@@ -93,6 +95,34 @@ HLS has been observed working on AppleTV5,3/AppleTV6,2 with tvOS 26.6; progressi
 loading/black on those devices, including public HTTP(S) MP4 URLs. A timeout is not proof of an
 invalid URL. See [hardware observations and format limitations](audio-and-playback.md#known-limitations).
 The CLI lifecycle is covered by synthetic tests; no additional physical-device validation is claimed.
+
+## Local AirPlay files
+
+`atv play-file <path> [device] [--address <local-ip>] [--position <seconds>] [--startup-timeout <seconds>] [--timeout <seconds>]`
+uses the same independent playback owner, AirPlay credentials, deadlines and JSON Lines schema as
+`play-url`. It calls the library's `playFile()` path; it does **not** decode audio for RAOP.
+Quote paths containing spaces. The file must be a readable regular file; directories, missing files,
+and unreadable paths fail before discovery or playback listener creation. The selected paired device
+must be valid before the scoped listener is opened.
+
+The temporary HTTP server serves a private snapshot of **one file only**, at a random access path.
+It provides GET/HEAD and single byte-range support for receiver fetching/seeking, never directory
+listings or neighboring files. Temporary access URLs and local file paths are not printed in
+results or errors. Missing/invalid local files produce JSON error code `invalid_media_file`, with
+`accepted:false` and `observedPlayback:false`.
+
+By default the listener binds the local IP selected by the OS route to the receiver. `--address`
+overrides this with one concrete local IPv4/IPv6 address, not `0.0.0.0`, `::`, or scoped IPv6.
+That address and its ephemeral HTTP port must be LAN-reachable **from the receiver**; check firewalls,
+guest Wi-Fi/client isolation and VPN routes. The access URL is an unencrypted bearer capability,
+not TLS or authentication; do not expose this listener to untrusted networks.
+
+The listener remains alive during playback, pauses and buffering. Rejection, setup/playback errors,
+disconnect, startup/lifetime timeout, normal receiver-confirmed stop, Ctrl+C and SIGTERM all close
+the owned session and its listener. Snapshot cleanup follows listener shutdown. Media is served
+as-is without transcoding or DRM support: the receiver must support its container/codecs. Local
+progressive MP4 shares the [documented receiver limitations](audio-and-playback.md#known-limitations);
+a successful HTTP range response is not proof that video played. No new hardware evidence is claimed.
 
 ## JSON Lines mode
 

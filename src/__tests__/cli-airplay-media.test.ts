@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mediaArguments, MediaPlaybackError, runMediaPlayback, type MediaSession } from '../cli/airplay-media.js';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 vi.mock('node:timers/promises', () => ({
   setTimeout: (ms: number, value: unknown, options?: { signal?: AbortSignal }) => new Promise((resolve, reject) => {
@@ -10,7 +13,7 @@ vi.mock('node:timers/promises', () => ({
 }));
 
 function session(): MediaSession {
-  return { state: undefined, playUrl: vi.fn().mockResolvedValue(undefined), getStatus: vi.fn().mockResolvedValue({ state: 'idle' }), close: vi.fn() };
+  return { state: undefined, playUrl: vi.fn().mockResolvedValue(undefined), playFile: vi.fn().mockResolvedValue(undefined), getStatus: vi.fn().mockResolvedValue({ state: 'idle' }), close: vi.fn() };
 }
 const args = () => mediaArguments(['https://user:password@example.test/movie?token=private', 'Living Room', '--position', '1.25']);
 beforeEach(() => { vi.useFakeTimers(); process.exitCode = undefined; });
@@ -119,6 +122,39 @@ it('bounds setup and active playback with the total lifetime timeout', async () 
   await vi.advanceTimersByTimeAsync(1000);
   expect(await pending).toMatchObject({ code: 'playback_timeout', accepted: true, observedPlayback: true });
   expect(playback.close).toHaveBeenCalled();
+});
+
+it.each(['0.0.0.0', '::', 'localhost', 'fe80::1%en0', ''])('rejects unsafe local listener addresses: %s', address => {
+  expect(() => mediaArguments(['/media/movie.mp4', '--address', address], 'file')).toThrow(/Invalid local media address/);
+});
+
+it('validates real files before selecting a receiver and cancels a spaced path without URL playback', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'atv-cli-media-'));
+  const path = join(directory, 'a movie with spaces.mp4');
+  const playback = session();
+  const resolve = vi.fn(async () => playback);
+  try {
+    await writeFile(path, 'abcdef');
+    for (const invalid of [join(directory, 'missing.mp4'), directory]) {
+      const error = await runMediaPlayback(mediaArguments([invalid], 'file'), resolve, vi.fn()).catch(error => error);
+      expect(error).toMatchObject({ code: 'invalid_media_file', accepted: false, observedPlayback: false });
+    }
+    expect(resolve).not.toHaveBeenCalled();
+    const controller = new AbortController();
+    let observed!: () => void;
+    const playing = new Promise<void>(value => { observed = value; });
+    vi.mocked(playback.getStatus).mockResolvedValue({ state: 'playing' });
+    const pending = runMediaPlayback(mediaArguments([path, '--address', '127.0.0.1'], 'file'), resolve,
+      phase => { if (phase === 'playing') observed(); }, controller.signal).catch(error => error);
+    await playing;
+    expect(playback.playFile).toHaveBeenCalledWith(path, 0, { address: '127.0.0.1' });
+    expect(playback.playUrl).not.toHaveBeenCalled();
+    controller.abort();
+    expect(await pending).toMatchObject({ code: 'cancelled', accepted: true, observedPlayback: true });
+    expect(playback.close).toHaveBeenCalled();
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 it('closes late resolution after cancellation without starting playback', async () => {
