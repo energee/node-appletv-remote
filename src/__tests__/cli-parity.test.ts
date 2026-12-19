@@ -25,7 +25,7 @@ vi.mock('../raop/stream.js', () => ({ RaopStream: class {
   }
   stream(...args: unknown[]) { return raop.stream(...args); }
 } }));
-vi.mock('../cli/raop-input.js', () => ({ openRaopInput: raopInput.open }));
+vi.mock('../raop/input.js', () => ({ openRaopInput: raopInput.open }));
 import { main as run } from '../cli/index.js';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { scan } from '../discovery.js';
