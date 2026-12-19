@@ -29,7 +29,7 @@ describe('mDNS service ordering', () => {
       const devices = await pending;
       expect(devices).toHaveLength(1);
       expect(devices[0].companionPort).toBe(services['companion-link'].port);
-      expect(mock.stopped).toHaveBeenCalledTimes(6);
+      expect(mock.stopped).toHaveBeenCalledTimes(mock.callbacks.size);
       expect(mock.destroyed).toHaveBeenCalledOnce();
     });
   }
@@ -150,9 +150,9 @@ it('re-sends each browser query at 1 s and 3 s, and stops re-sending once the sc
   await vi.advanceTimersByTimeAsync(999);
   expect(mock.updated).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
-  expect(mock.updated).toHaveBeenCalledTimes(6);
+  expect(mock.updated).toHaveBeenCalledTimes(mock.callbacks.size);
   await vi.advanceTimersByTimeAsync(2000);
-  expect(mock.updated).toHaveBeenCalledTimes(12);
+  expect(mock.updated).toHaveBeenCalledTimes(mock.callbacks.size * 2);
   await vi.advanceTimersByTimeAsync(2000);
   await pending;
   mock.updated.mockClear();
@@ -168,5 +168,5 @@ it.each(['filter', 'until'] as const)('rejects throwing scan %s callbacks and cl
   const assertion = expect(pending).rejects.toThrow('callback failed');
   expect(() => mock.callbacks.get('airplay')!({ name: 'TV', addresses: ['192.0.2.1'], port: 7000, txt: {} })).not.toThrow();
   await assertion;
-  expect(mock.stopped).toHaveBeenCalledTimes(6); expect(mock.destroyed).toHaveBeenCalledOnce();
+  expect(mock.stopped).toHaveBeenCalledTimes(mock.callbacks.size); expect(mock.destroyed).toHaveBeenCalledOnce();
 });
