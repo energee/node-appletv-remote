@@ -859,14 +859,17 @@ export class AppleTV extends EventEmitter {
     this.requireConnection();
     return this.artworkCache.request(this.deviceId, options, async (width, height) => {
       const response = await this.requestPlaybackQueue({
-        location: 0,
+        location: this.playerState.currentItemLocation,
         length: 1,
         includeMetadata: true,
         artworkWidth: width,
         artworkHeight: height,
       });
-      const item = contentItems(response)[0];
-      const state = response['.setStateMessage'] as { playerPath?: { client?: { bundleIdentifier?: string }; player?: { identifier?: string } } } | undefined;
+      const state = response['.setStateMessage'] as {
+        playbackQueue?: { location?: number };
+        playerPath?: { client?: { bundleIdentifier?: string }; player?: { identifier?: string } };
+      } | undefined;
+      const item = contentItems(response)[state?.playbackQueue?.location ?? 0];
       const path = state?.playerPath;
       if (item && (this.nowPlaying.appBundleIdentifier !== (path?.client?.bundleIdentifier ?? '') ||
         this.nowPlaying.playerIdentifier !== (path?.player?.identifier ?? DEFAULT_PLAYER) ||

@@ -117,6 +117,16 @@ describe('explicit artwork URL policy', () => {
     await expect(cache.request('device', { remote: policy }, async () => ({ metadata: { artworkURL: url } }))).rejects.toThrow('item changed');
   });
 
+  it('rejects a fallback result when the selected item changes away and back during DNS', async () => {
+    const cache = new ArtworkCache(); cache.select('track');
+    vi.mocked(lookup).mockImplementationOnce(((_host: string, _options: unknown, callback: (error: Error | null, results: typeof addresses) => void) => {
+      callback(null, addresses);
+      cache.select('other-track');
+      cache.select('track');
+    }) as typeof lookup);
+    await expect(cache.request('device', { remote: policy }, async () => ({ metadata: { artworkURL: url } }))).rejects.toThrow('item changed');
+  });
+
   it.each([{ allowedOrigins: [] }, { allowedOrigins: ['http://images.example.com'] }, { ...policy, maxBytes: 0 }, { ...policy, maxBytes: 4194305 }, { ...policy, timeoutMs: 30001 }])('validates policy before queue or network operations', async remote => {
     const load = vi.fn();
     await expect(new ArtworkCache().request('device', { remote }, load)).rejects.toThrow();

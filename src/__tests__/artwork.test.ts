@@ -98,6 +98,40 @@ describe('current-item artwork', () => {
     expect(load).not.toHaveBeenCalled();
   });
 
+  it('rejects a pending result when the selected item changes away and back', async () => {
+    const cache = selectedCache();
+    let resolve!: (item: Record<string, unknown>) => void;
+    const pending = cache.request('device', {}, () => new Promise(value => { resolve = value; }));
+    cache.select('another-track');
+    cache.select('track');
+    resolve({ artworkData: png() });
+    await expect(pending).rejects.toThrow('item changed');
+    const load = vi.fn(async () => ({ artworkData: png() }));
+    expect(await cache.request('device', {}, load)).not.toBeNull();
+    expect(load).toHaveBeenCalledOnce();
+  });
+
+  it('requests and returns the selected queue item rather than the first item', async () => {
+    const atv = new AppleTV({ name: 'test', address: '192.0.2.1', port: 7000, deviceId: 'device', model: 'AppleTV6,2' });
+    const internals = atv as unknown as { connection: { close(): void }; handleMRPMessage(message: Record<string, unknown>): void };
+    internals.connection = { close: vi.fn() };
+    const response = { type: MessageType.SetState, '.setStateMessage': { playbackQueue: {
+      location: 1,
+      contentItems: [{ identifier: 'previous' }, { identifier: 'current', artworkData: png() }],
+    } } };
+    internals.handleMRPMessage(response);
+    const queue = vi.spyOn(atv, 'requestPlaybackQueue').mockImplementation(async () => {
+      internals.handleMRPMessage(response);
+      return response;
+    });
+    try {
+      expect(await atv.requestArtwork()).toEqual(png());
+      expect(queue).toHaveBeenCalledWith(expect.objectContaining({ location: 1 }));
+      expect(await atv.requestArtwork()).toEqual(png());
+      expect(queue).toHaveBeenCalledOnce();
+    } finally { await atv.close(); }
+  });
+
   it('integrates Buffer compatibility, queue-item changes and disconnect invalidation', async () => {
     const atv = new AppleTV({ name: 'test', address: '192.0.2.1', port: 7000, deviceId: 'device', model: 'AppleTV6,2' });
     // Inject the transport boundary without opening a physical device connection.
