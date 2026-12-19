@@ -98,8 +98,19 @@ function defaultDriver(step: SetupStep, options: SetupOptions): SetupDriver {
     const http = new PersistentHttp(device.raopAddress ?? device.address, device.raopPort!, {
       'User-Agent': 'AirPlay/320.20', Connection: 'keep-alive', 'Content-Type': 'application/x-apple-binary-plist',
     });
-    const pairing = new LegacyPairSetup(device.raopAddress ?? device.address, device.raopPort!, http);
-    return { async begin() { await pairing.start(); return { direction: 'enter-on-controller' }; }, finish: pin => pairing.finish(pin!), close: () => http.destroy() };
+    let closed = false;
+    const pairing = new LegacyPairSetup(device.raopAddress ?? device.address, device.raopPort!, {
+      post(path, body) {
+        if (closed) return Promise.reject(new Error('Setup cancelled'));
+        return http.post(path, body);
+      },
+      destroy() { http.destroy(); },
+    });
+    return {
+      async begin() { await pairing.start(); return { direction: 'enter-on-controller' }; },
+      finish: pin => pairing.finish(pin!),
+      close() { closed = true; http.destroy(); },
+    };
   }
   if (protocol === 'companion') {
     const pairing = new CompanionPairSetup(device.companionAddress ?? device.address, device.companionPort!);
@@ -123,13 +134,24 @@ function defaultDriver(step: SetupStep, options: SetupOptions): SetupDriver {
       close() { pairingConnection.close(); connection?.close(); },
     };
   }
-  const pairing = new PairSetup(device.address, device.port);
   const http = new PersistentHttp(device.address, device.port);
+  let closed = false;
+  const transport = {
+    post(path: string, body: Buffer) {
+      if (closed) return Promise.reject(new Error('Setup cancelled'));
+      return http.post(path, body);
+    },
+    destroy() { http.destroy(); },
+  };
+  const pairing = new PairSetup(device.address, device.port, transport);
   return {
     async begin() { await pairing.start(); return { direction: 'enter-on-controller' }; },
     finish: pin => pairing.finish(pin!),
-    async verify(credentials) { await new PairVerify(device.address, device.port, credentials as HAPCredentials, http).verify(); },
-    close() { pairing.destroy(); http.destroy(); },
+    async verify(credentials) {
+      const keys = await new PairVerify(device.address, device.port, credentials as HAPCredentials, transport).verify();
+      keys.sharedSecret.fill(0); keys.inputKey.fill(0); keys.outputKey.fill(0);
+    },
+    close() { closed = true; http.destroy(); },
   };
 }
 

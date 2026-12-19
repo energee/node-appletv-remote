@@ -1,7 +1,10 @@
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { planSetup, setupDevice, type SetupDriver, type SetupOptions } from '../pairing-workflow.js';
 import { CustomStorage, MemoryStorage } from '../storage.js';
 import type { HAPCredentials } from '../auth/types.js';
+import { PairSetup } from '../auth/pair-setup.js';
+import { PersistentHttp } from '../util/http.js';
+afterEach(() => vi.restoreAllMocks());
 const credentials: HAPCredentials = { clientId: 'controller', serverId: 'receiver', clientLTSK: Buffer.alloc(32, 1), clientLTPK: Buffer.alloc(32, 2), serverLTPK: Buffer.alloc(32, 3) };
 const device = { name: 'TV', address: '192.0.2.1', port: 7000, companionPort: 49152, model: 'AppleTV6,2', deviceId: 'id' };
 function driver() {
@@ -72,6 +75,28 @@ it('returns credentials without opening an implicit store and distinguishes unsu
   expect(result.services[0]).toMatchObject({ status: 'paired-unverified', persisted: false });
   expect(onCredentials).toHaveBeenCalledWith('airplay', credentials);
 });
+it('prevents a cancelled default AirPlay exchange from reopening its HTTP carrier', async () => {
+  const controller = new AbortController();
+  let continueExchange!: () => void;
+  const gate = new Promise<void>(resolve => { continueExchange = resolve; });
+  let finishStarted!: () => void;
+  const started = new Promise<void>(resolve => { finishStarted = resolve; });
+  let exchange: Promise<unknown> | undefined;
+  vi.spyOn(PairSetup.prototype, 'start').mockResolvedValue();
+  vi.spyOn(PairSetup.prototype, 'finish').mockImplementation(function (this: PairSetup) {
+    exchange = (async () => { finishStarted(); await gate; await this.sendM1(); return credentials; })();
+    return exchange as Promise<HAPCredentials>;
+  });
+  const post = vi.spyOn(PersistentHttp.prototype, 'post').mockRejectedValue(new Error('Unexpected network I/O'));
+  const result = setupDevice(options({ protocols: ['airplay'], signal: controller.signal }));
+  await started;
+  controller.abort();
+  expect((await result).status).toBe('cancelled');
+  continueExchange();
+  await expect(exchange).rejects.toThrow('cancelled');
+  expect(post).not.toHaveBeenCalled();
+});
+
 it('exposes DMAP PIN direction and refuses disabled services without opening a driver', async () => {
   const transport = driver(); transport.begin.mockResolvedValue({ direction: 'enter-on-device', pin: '4321' });
   const pin = vi.fn<SetupOptions['pin']>(async () => undefined);
