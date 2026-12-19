@@ -45,6 +45,31 @@ grace period; it is not a persistent device cache. Refreshes and goodbyes still 
 when its bounded capacity prevents adding a new record. Missing target responses do
 not suppress ordinary multicast results or prove a device absent/asleep.
 
+### Supplemental Bonjour receiver hints
+
+Discovery also queries `_device-info._tcp` and `_airport._tcp`: multicast
+metadata browsing uses IPv4 mDNS, and `hosts` queries handle both IPv4 and IPv6.
+`device.bonjourMetadata` exposes only allowlisted `model` and `firmwareVersion`
+hints. A supplemental model fills a missing protocol model but never replaces
+one advertised by AirPlay, RAOP or Companion. AirPort's packed `waMA` properties
+can supply its explicit MAC association and `syVs` firmware version; raw TXT and
+unrelated configuration fields are not exposed.
+
+Supplemental records never create a device, add a control protocol, change an
+endpoint or merge two receivers. An association must identify exactly one existing
+AirPlay/RAOP receiver group by explicit MAC, hostname or advertised address.
+TXT-only `_device-info` records without a host/address can also associate when
+**both** the instance name and response sender match an existing receiver's
+advertised name/address. Names or response senders alone are not identity.
+Collisions and conflicting hint values are ignored. Out-of-order metadata is kept
+within the scan; TTL expiration and the one-second goodbye grace remove stale hints.
+
+These are unauthenticated discovery hints, not verified hardware identity, model
+capabilities, sleep-proxy attribution, physical receiver verification or evidence of
+control/media support. Metadata-only services lacking an unambiguous association
+are intentionally not returned as controllable devices. Supplemental behavior is
+covered by synthetic DNS/Bonjour fixtures; no additional hardware evidence is claimed.
+
 ### Can a scan identify a sleeping Apple TV?
 
 No. A sleep proxy can answer for a device, but `scan()` cannot attribute an

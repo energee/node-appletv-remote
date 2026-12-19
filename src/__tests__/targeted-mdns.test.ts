@@ -142,6 +142,32 @@ describe('targeted mDNS', () => {
     } finally { resolver.close(); }
   });
 
+  it('receives addressless device-info and packed AirPort TXT over targeted UDP', async () => {
+    const { socket: responder, port } = await bind('127.0.0.1');
+    const complete = deferred<TargetedService[]>();
+    const services = new Map<string, TargetedService>();
+    responder.on('message', (request, rinfo) => {
+      for (const type of ['device-info', 'airport']) {
+        if (!request.includes(Buffer.from(`_${type}`))) continue;
+        const value = Buffer.from(type === 'device-info' ? 'model=AirPort10,115' : 'waMA=aa-bb-cc-dd-ee-ff,syVs=7.8.1');
+        responder.send(packet(rr(`Speaker._${type}._tcp.local`, 16,
+          Buffer.concat([Buffer.from([value.length]), value]))), rinfo.port, rinfo.address);
+      }
+    });
+    const resolver = new TargetedMdns(parseTargets(['127.0.0.1']), service => {
+      services.set(service.type, service);
+      if (services.size === 2) complete.resolve([...services.values()]);
+    }, error => { throw error; }, port);
+    try {
+      await resolver.start();
+      const received = await complete.promise;
+      expect(received).toHaveLength(2);
+      expect(received.every(service => service.host === '' && service.port === 0 && !service.addresses.length)).toBe(true);
+      expect(services.get('airport')).toMatchObject({ txt: { wama: 'aa-bb-cc-dd-ee-ff,syVs=7.8.1' }, source: '127.0.0.1' });
+      expect(services.get('device-info')).toMatchObject({ txt: { model: 'AirPort10,115' } });
+    } finally { resolver.close(); }
+  });
+
   it('accepts an IPv4 multicast reply on the selected loopback interface', async () => {
     const { socket: responder, port } = await bind('127.0.0.1');
     const instance = 'living-room._airplay._tcp.local';

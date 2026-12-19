@@ -1,14 +1,15 @@
 import dgram from 'node:dgram';
 import { isIP } from 'node:net';
 
-export const SERVICE_TYPES = ['airplay', 'raop', 'companion-link', 'mediaremotetv', 'touch-able', 'appletv-v2', 'hscp'] as const;
+export const SERVICE_TYPES = ['airplay', 'raop', 'companion-link', 'mediaremotetv', 'touch-able', 'appletv-v2', 'hscp', 'device-info', 'airport'] as const;
+const METADATA_TYPES = ['device-info', 'airport'] as const;
 type ServiceType = typeof SERVICE_TYPES[number];
-const SERVICE_NAMES: Record<ServiceType, string> = { airplay: '_airplay._tcp.local', raop: '_raop._tcp.local', 'companion-link': '_companion-link._tcp.local', mediaremotetv: '_mediaremotetv._tcp.local', 'touch-able': '_touch-able._tcp.local', 'appletv-v2': '_appletv-v2._tcp.local', hscp: '_hscp._tcp.local' };
+const SERVICE_NAMES: Record<ServiceType, string> = { airplay: '_airplay._tcp.local', raop: '_raop._tcp.local', 'companion-link': '_companion-link._tcp.local', mediaremotetv: '_mediaremotetv._tcp.local', 'touch-able': '_touch-able._tcp.local', 'appletv-v2': '_appletv-v2._tcp.local', hscp: '_hscp._tcp.local', 'device-info': '_device-info._tcp.local', airport: '_airport._tcp.local' };
 const MAX_RECORDS = 128;
 const MAX_NAME_BYTES = 255;
 const CACHE_FLUSH_GRACE_MS = 1_000;
 
-export interface TargetedService { type: ServiceType; name: string; host: string; port: number; addresses: string[]; txt: Record<string, string>; fqdn: string; }
+export interface TargetedService { type: ServiceType; name: string; host: string; port: number; addresses: string[]; txt: Record<string, string>; fqdn: string; expiresAt?: number; source?: string; }
 export interface Target { address: string; family: 4 | 6; scope?: string; canonical: string; }
 export type Resource = { name: string; type: number; ttl: number; flush: boolean; data: string | { host: string; port: number } | Record<string, string> };
 type Expiring<T> = { value: T; expires: number };
@@ -18,9 +19,9 @@ type Cache = {
   srvs: Map<string, Expiring<{ host: string; port: number }>>;
   txts: Map<string, Expiring<Record<string, string>>>;
   addresses: Map<string, Map<number, Map<string, Address>>>;
-  emitted: Set<string>; queries: Set<string>; records: number;
+  emitted: Set<string>; metadataEmitted: Map<string, string>; queries: Set<string>; records: number;
 };
-type State = { target: Target; querySocket: dgram.Socket; listener?: dgram.Socket; cache: Cache };
+type State = { target: Target; querySocket: dgram.Socket; listener?: dgram.Socket; cache: Cache; source?: string };
 
 function canonicalAddress(address: string): string {
   // Darwin includes the receiving interface in scoped IPv6 rinfo.address; WHATWG URLs reject zones.
@@ -86,13 +87,18 @@ export function parsePacket(packet: Buffer): Resource[] {
   return records;
 }
 const isSrv = (data: Resource['data']): data is { host: string; port: number } => typeof data === 'object' && 'host' in data && typeof data.host === 'string' && 'port' in data && typeof data.port === 'number';
-const newCache = (): Cache => ({ ptrs: new Map(), srvs: new Map(), txts: new Map(), addresses: new Map(), emitted: new Set(), queries: new Set(), records: 0 });
+const newCache = (): Cache => ({ ptrs: new Map(), srvs: new Map(), txts: new Map(), addresses: new Map(), emitted: new Set(), metadataEmitted: new Map(), queries: new Set(), records: 0 });
 
 /** Deliberately low-level targeted mDNS/DNS-SD transport; Bonjour remains for ordinary browsing. */
 export class TargetedMdns {
   private readonly states: State[] = [];
+  private readonly multicastStates = new Map<string, State>();
   private retry: ReturnType<typeof setInterval> | undefined;
   private closed = false;
+  /** Raw metadata browsing also handles TXT-only records that Bonjour's service browser omits. */
+  static browseMetadata(found: (service: TargetedService) => void, fail: (error: Error) => void): TargetedMdns {
+    return new TargetedMdns(parseTargets(['224.0.0.251']), found, fail, 5353, 5353, Date.now, undefined, true);
+  }
   constructor(
     private readonly targets: Target[],
     private readonly found: (service: TargetedService) => void,
@@ -101,6 +107,7 @@ export class TargetedMdns {
     private readonly bindPort = 0,
     private readonly now: () => number = Date.now,
     private readonly multicastInterface?: string,
+    private readonly metadataMulticast = false,
   ) {}
   async start(): Promise<void> {
     if (this.closed) return;
@@ -129,7 +136,10 @@ export class TargetedMdns {
         if (this.closed) { resolve(); return; }
         querySocket.off('error', fail);
         querySocket.on('error', error => this.report(error));
-        this.openListener(state, resolve, reject);
+        if (this.metadataMulticast) {
+          try { querySocket.addMembership('224.0.0.251', this.multicastInterface); resolve(); }
+          catch (error) { fail(error as Error); }
+        } else this.openListener(state, resolve, reject);
       });
     });
   }
@@ -153,10 +163,10 @@ export class TargetedMdns {
   }
   private sendQuestions(): void {
     if (this.closed) return;
-    for (const state of this.states) {
+    for (const state of [...this.states, ...this.multicastStates.values()]) {
       this.expire(state);
       state.cache.queries.clear();
-      for (const type of SERVICE_TYPES) this.ask(state, SERVICE_NAMES[type], 12);
+      if (!state.source) for (const type of this.metadataMulticast ? METADATA_TYPES : SERVICE_TYPES) this.ask(state, SERVICE_NAMES[type], 12);
       for (const instances of state.cache.ptrs.values()) for (const instance of instances.keys()) {
         this.ask(state, instance, 33);
         this.ask(state, instance, 16);
@@ -184,10 +194,25 @@ export class TargetedMdns {
     });
   }
   private receive(packet: Buffer, state: State, source: string): void {
-    if (canonicalAddress(source) !== state.target.canonical) return;
+    const records = parsePacket(packet);
+    const supplemental = (record: Resource): boolean => METADATA_TYPES.some(type =>
+      record.name === SERVICE_NAMES[type] || record.name.endsWith(`.${SERVICE_NAMES[type]}`));
+    if (this.metadataMulticast) {
+      // Ordinary LAN mDNS traffic must not consume the bounded supplemental sender cache.
+      if (!records.some(supplemental)) return;
+      let sender = this.multicastStates.get(source);
+      if (!sender) {
+        if (this.multicastStates.size >= MAX_RECORDS) return;
+        sender = { ...state, source, cache: newCache() };
+        this.multicastStates.set(source, sender);
+      }
+      state = sender;
+    } else if (canonicalAddress(source) !== state.target.canonical) return;
     this.expire(state);
     const flushed = new Set<string>();
-    for (const record of parsePacket(packet)) this.store(state, record, flushed);
+    for (const record of records) {
+      if (!this.metadataMulticast || supplemental(record)) this.store(state, record, flushed);
+    }
     this.emit(state);
   }
   private expire(state: State, now = this.now()): void {
@@ -264,7 +289,29 @@ export class TargetedMdns {
     this.updateRecordCount(cache);
   }
   private emit(state: State): void {
+    // Supplemental TXT may legitimately have no PTR, SRV, port or address.
+    for (const type of METADATA_TYPES) for (const [instance, txt] of state.cache.txts) {
+      const suffix = `.${SERVICE_NAMES[type]}`;
+      if (!instance.endsWith(suffix)) continue;
+      const srv = state.cache.srvs.get(instance);
+      const ptr = state.cache.ptrs.get(SERVICE_NAMES[type])?.get(instance);
+      const expiresAt = Math.min(txt.expires, srv?.expires ?? Infinity, ptr ?? Infinity);
+      const service: TargetedService = {
+        type, name: instance.slice(0, -suffix.length), fqdn: instance,
+        host: srv?.value.host ?? '', port: srv?.value.port ?? 0, addresses: [],
+        txt: txt.value, expiresAt, source: state.source ?? state.target.address,
+      };
+      const key = JSON.stringify(service);
+      if (state.cache.metadataEmitted.get(instance) === key) continue;
+      state.cache.metadataEmitted.set(instance, key);
+      this.found(service);
+    }
+    for (const instance of state.cache.metadataEmitted.keys()) {
+      if (!state.cache.txts.has(instance)) state.cache.metadataEmitted.delete(instance);
+    }
+    if (this.metadataMulticast) return;
     for (const type of SERVICE_TYPES) for (const [instance] of state.cache.ptrs.get(SERVICE_NAMES[type]) ?? []) {
+      if (type === 'device-info' || type === 'airport') continue;
       const lookup = instance.toLowerCase();
       const srv = state.cache.srvs.get(lookup);
       const addresses = srv ? [...(state.cache.addresses.get(srv.value.host)?.get(1)?.keys() ?? []), ...(state.cache.addresses.get(srv.value.host)?.get(28)?.keys() ?? [])] : [];

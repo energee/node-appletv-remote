@@ -9,6 +9,7 @@ import { Bonjour, type Service } from 'bonjour-service';
 import { parseTargets, TargetedMdns } from './targeted-mdns.js';
 import type { TargetedService } from './targeted-mdns.js';
 import { isIP } from 'node:net';
+import { associateBonjourMetadata, normalizeMac, parseBonjourMetadata, type BonjourMetadata, type MetadataRecord } from './bonjour-metadata.js';
 
 /** Fields this library reads from an `_airplay._tcp` TXT record. */
 export interface AirPlayTxtRecord {
@@ -68,6 +69,8 @@ export interface DiscoveredDeviceInfo {
   raopAddress?: string;
   /** RAOP TXT record with lower-cased keys, as RaopStream expects. */
   raopTxt?: Readonly<Record<string, string>>;
+  /** Supplemental, unauthenticated Bonjour hints; never used as a control endpoint. */
+  bonjourMetadata?: BonjourMetadata;
 }
 
 /** A receiver or desktop media service found by scan(). */
@@ -101,6 +104,8 @@ export class DiscoveredDevice {
   raopAddress?: string;
   /** RAOP TXT record with lower-cased keys, as RaopStream expects. */
   raopTxt?: Readonly<Record<string, string>>;
+  /** Supplemental, unauthenticated Bonjour hints; never used as a control endpoint. */
+  bonjourMetadata?: BonjourMetadata;
 
   constructor(info: DiscoveredDeviceInfo) {
     this.name = info.name;
@@ -121,6 +126,7 @@ export class DiscoveredDevice {
     this.raopPort = info.raopPort;
     this.raopAddress = info.raopAddress;
     this.raopTxt = info.raopTxt;
+    this.bonjourMetadata = info.bonjourMetadata;
   }
 
   /** `name (address:port) [model]`. */
@@ -160,6 +166,8 @@ type DiscoveryService = {
   host?: string;
   name?: string;
   fqdn?: string;
+  expiresAt?: number;
+  source?: string;
 };
 
 function usableAddresses(service: DiscoveryService): string[] {
@@ -183,6 +191,7 @@ export async function scan(options: ScanOptions = {}): Promise<DiscoveredDevice[
     ids: string[]; identity: { mac?: string; mrp?: string; dmap?: string };
   };
   const records: RecordEntry[] = [];
+  const metadata = new Map<string, MetadataRecord>();
   return new Promise((resolve, reject) => {
     const instance = new Bonjour();
     let done = false;
@@ -191,6 +200,7 @@ export async function scan(options: ScanOptions = {}): Promise<DiscoveredDevice[
     let untilQueued = false;
     const browsers: ReturnType<Bonjour['find']>[] = [];
     let targeted: TargetedMdns | undefined;
+    let multicastMetadata: TargetedMdns | undefined;
 
     const collect = (): DiscoveredDevice[] => {
       const groups: RecordEntry[][] = [];
@@ -226,7 +236,12 @@ export async function scan(options: ScanOptions = {}): Promise<DiscoveredDevice[
         if (matching.length === 1) matching[0].push(record);
         else groups.push([record]);
       }
-      const devices = groups.map((group) => {
+      const supplemental = metadata.size ? associateBonjourMetadata([...metadata.values()], groups.map(group =>
+        group.filter(record => record.type === 'airplay' || record.type === 'raop').map(record => ({
+          host: record.service.host, addresses: record.addresses, mac: normalizeMac(record.identity.mac),
+          name: record.type === 'raop' ? parseRaopName(record.service.name)?.name : record.service.name,
+        }))), Date.now()) : [];
+      const devices = groups.map((group, index) => {
         const airplay = group.find((r) => r.type === 'airplay');
         const companion = group.find((r) => r.type === 'companion-link');
         const mrp = group.find((r) => r.type === 'mediaremotetv');
@@ -248,7 +263,8 @@ export async function scan(options: ScanOptions = {}): Promise<DiscoveredDevice[
           address: primary.addresses[0], port: airplay?.service.port ?? 0,
           deviceId: identifiers[0] ?? primary.service.host ?? primary.service.fqdn ?? primary.service.name,
           identifiers,
-          model: desktop ? 'Desktop Music/iTunes' : airplay?.txt.model ?? companion?.txt.rpmd ?? raop?.txt.am ?? (dmap ? 'Legacy DMAP device' : 'Unknown'),
+          model: desktop ? 'Desktop Music/iTunes' : airplay?.txt.model ?? companion?.txt.rpmd ?? raop?.txt.am ?? supplemental[index]?.model ?? (dmap ? 'Legacy DMAP device' : 'Unknown'),
+          bonjourMetadata: supplemental[index],
           dmapPort: dmapAddress ? dmap?.service.port : undefined, dmapAddress,
           dmapService: desktop ? 'desktop' : undefined,
           companionPort: companion?.service.port, companionAddress: sharedAddress(companion),
@@ -265,6 +281,7 @@ export async function scan(options: ScanOptions = {}): Promise<DiscoveredDevice[
       clearTimeout(timer);
       requeries.forEach(clearTimeout);
       targeted?.close();
+      multicastMetadata?.close();
       options.signal?.removeEventListener('abort', abort);
       for (const browser of browsers) browser.stop();
       instance.destroy();
@@ -293,8 +310,20 @@ export async function scan(options: ScanOptions = {}): Promise<DiscoveredDevice[
     const add = (type: string, service: DiscoveryService): void => {
       if (done) return;
       const addresses = usableAddresses(service);
-      if (!addresses.length || !service.port) return;
       const txt = normalizeTxt(service.txt);
+      if (type === 'device-info' || type === 'airport') {
+        const parsed = parseBonjourMetadata(type, txt);
+        for (const [key, record] of metadata) {
+          if (record.expiresAt !== undefined && record.expiresAt <= Date.now()) metadata.delete(key);
+        }
+        const key = JSON.stringify([type, service.fqdn ?? service.name, service.source]);
+        if (!metadata.has(key) && metadata.size >= 128) return;
+        metadata.set(key, { ...parsed, host: service.host, addresses, expiresAt: service.expiresAt,
+          name: service.name, source: service.source });
+        scheduleUntil();
+        return;
+      }
+      if (!addresses.length || !service.port) return;
       if (type === 'companion-link' && txt.rpmd && !txt.rpmd.startsWith('AppleTV')) return;
       const legacy = type === 'touch-able' || type === 'appletv-v2' || type === 'hscp';
       const raopName = type === 'raop' ? parseRaopName(service.name) : undefined;
@@ -321,6 +350,8 @@ export async function scan(options: ScanOptions = {}): Promise<DiscoveredDevice[
     // bonjour-service queries once; a lost reply hid a TV for the whole scan (~1 in 30 on hardware).
     // Re-ask at 1 s and 3 s, the RFC 6762 §5.2 doubling interval.
     requeries = [1000, 3000].map(ms => setTimeout(() => { for (const browser of browsers) browser.update(); }, ms));
+    multicastMetadata = TargetedMdns.browseMetadata(service => add(service.type, service), error => fail(error));
+    multicastMetadata.start().catch(fail);
     if (targets.length) {
       targeted = new TargetedMdns(targets, (service: TargetedService) => add(service.type, service), error => fail(error));
       targeted.start().catch(fail);

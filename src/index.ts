@@ -21,6 +21,7 @@ export { Message } from './message.js';
 export { AirPlayConnection } from './connection.js';
 export type { HAPCredentials } from './auth/types.js';
 export type { ScanOptions, DiscoveredDevice, DiscoveredDeviceInfo } from './discovery.js';
+export type { BonjourMetadata } from './bonjour-metadata.js';
 export { DeviceStorage, MemoryStorage, FileStorage, CustomStorage, STORAGE_VERSION } from './storage.js';
 export type { StorageAdapter, StorageDocument, DeviceRecord, DeviceSettings, EndpointHints, ProtocolCredentials, Protocol, FileStorageOptions } from './storage.js';
 
