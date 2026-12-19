@@ -89,6 +89,13 @@ State events may coalesce if stdout is slow. The backlog is bounded to 128 recor
 
 Interactive pairing/prompts, raw diagnostic streams (`messages`, `keyboard`, and `companion-test`), explicit `dmap` commands, and RAOP streaming are rejected in JSON mode before network I/O. JSON error data contains a stable `code` and safe `message`; protocol numeric codes are retained when present, but stacks, credentials, raw payloads, and private keys are never emitted.
 
+**Before sharing diagnostics:** `messages`, `keyboard`, and `companion-test`
+inspect this client's own connections, not another controller's session.
+Their output can include typed text, media metadata and device identifiers.
+Do not attach raw output to public issues. For state changes, prefer
+`atv --json watch`; remove names, identifiers and titles before sharing even
+that output. See [what client diagnostics can observe](internals.md#scope-of-client-diagnostics).
+
 The following examples show the `data` object inside the common result envelope.
 Action rows include every supported alias/subcommand; request rejection produces an
 `error` instead of the success object. Empty lists retain the same array shape.
