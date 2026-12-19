@@ -5,7 +5,8 @@
 ### Added
 
 - Experimental `AirPlayPlaybackSession.requestSeek(seconds)` targets the queued item.
-  A successful request does not confirm a position change; tvOS verification is pending (#44).
+  Forward seeks during HLS playback and backward seeks while paused were verified on
+  Apple TV 4K (AppleTV6,2) running tvOS 26.6.1. Check `getStatus()` to confirm the jump (#44).
 
 ### Fixed
 

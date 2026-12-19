@@ -370,7 +370,7 @@ export class AirPlayPlaybackSession {
 
   /**
    * Experimental absolute seek in seconds. Resolves on command acceptance, not a confirmed
-   * position change. Check getStatus() separately; tvOS interoperability is unverified.
+   * position change. Check getStatus() separately. Tested with HLS on AppleTV6,2 (tvOS 26.6.1).
    */
   async requestSeek(position: number): Promise<void> {
     const time = mediaTime(position);

@@ -92,7 +92,13 @@ positions: HTTP success alone does not mean the playhead moved.
 On tvOS 26.6, earlier unscoped `seek` and `seekToTime` requests returned 200 without
 a jump. The new request uses the original item UUID and a separate `SeekID`, following
 [a smart-TV implementation](https://github.com/abdelaziz-mahdy/dart_cast/blob/ceca1fd82dab538f688dcf6748ab300e076d3222/lib/src/protocols/airplay/airplay_media_controller.dart#L552-L573).
-The command format is loopback-tested, **not verified on tvOS**.
+
+On Apple TV 4K (AppleTV6,2) running tvOS 26.6.1, Apple's HLS sample jumped
+from 48 seconds to 2:00 and continued playing. After pausing at 2:19, seeking
+back to 0:30 displayed the new frame and kept playback paused. The position
+remained at 30 seconds with rate zero for 24 seconds. An earlier run showed a
+spinner despite correct status readings; it did not recur in the step-by-step
+test. Receiver status alone does not confirm that a frame is visible.
 
 ## Legacy AirPlay URL playback (experimental, #82)
 
