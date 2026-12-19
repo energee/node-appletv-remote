@@ -246,6 +246,28 @@ ten seconds. Companion `wake()` and `suspend()` each send one acknowledged relea
 `_hidC` request (`_hBtS: 2`, Wake 13 / Sleep 12), not a navigation press/release pair.
 They accept no hold/double-tap modifier. MRP-only wake and System Sleep HID remain unchanged.
 
+To opt into confirmation, use `await atv.setPowerState(PowerState.On, { timeoutMs: 5000,
+signal })` (or `PowerState.Off`). `DeviceSession` exposes the same typed helper through
+`session.execute('setPowerState', PowerState.On, { timeoutMs: 5000, signal })`; strict
+routing preferences can select its provider. Existing `wake()`/`suspend()` still resolve on
+dispatch acknowledgement, not state confirmation.
+
+`PowerWaitOptions.timeoutMs` must be positive and finite (at most 2147483647 ms);
+`signal` cancels only the wait, not a command already sent. Observation is installed before
+subscription/dispatch. Success requires both dispatch completion and the selected transport's
+target-state report, including reports received before the reply. Unknown/unchanged non-target
+status cannot confirm success. Rejections, timeout and disconnect remove listeners/timers,
+propagate without retry, and never update power optimistically.
+
+By default a preexisting cache is not confirmation: a new report is required, even if the
+cached value already matches. For an already-satisfied state, explicitly set `maxAgeMs`
+to a finite nonnegative cache lifetime; a matching observation from the same live transport
+within that lifetime resolves without sending another command. Stale/unknown cache cannot
+short-circuit. A new matching report may repeat the cached value without emitting a public
+`powerState` change. Concurrent waits have independent deadlines and cancellation.
+Reported power is the receiver's logical state, **not proof of panel, front-light, or
+HDMI-CEC behavior**. No physical-device verification was performed for this helper.
+
 Recognized `SystemStatus`/`TVSystemStatus` notices with missing/non-map content or
 missing/invalid state reset power to `Unknown` rather than retaining stale On/Off.
 Valid state mapping is unchanged: 1 is Off, 2/3/4 are On. Companion close also
