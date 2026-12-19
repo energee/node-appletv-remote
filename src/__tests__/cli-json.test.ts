@@ -158,6 +158,22 @@ it('rejects a text read without Companion credentials before discovery', async (
   expect(scan).not.toHaveBeenCalled();
 });
 
+it('retains safe transport classification for a failed private text read', async () => {
+  input.companion = true;
+  vi.spyOn(AppleTV.prototype, 'getText').mockRejectedValue(new Error('Connection closed: private field contents'));
+  await main(['--json', 'text', 'get']);
+  expect(records()).toMatchObject([{ type: 'error', data: { code: 'transport_error' } }]);
+  expect(lines.join('')).not.toContain('private field contents');
+});
+
+it('does not echo private field contents that resemble an unsupported-command error', async () => {
+  input.companion = true;
+  vi.spyOn(AppleTV.prototype, 'getText').mockRejectedValue(new Error('Unsupported in JSON mode: private field contents'));
+  await main(['--json', 'text', 'get']);
+  expect(records()).toMatchObject([{ type: 'error', data: { code: 'unsupported', message: 'Command is unsupported in JSON mode' } }]);
+  expect(lines.join('')).not.toContain('private field contents');
+});
+
 it('does not mistake unavailable Companion for an empty field', async () => {
   input.companion = true;
   vi.mocked(AppleTV.prototype.connectCompanion).mockRejectedValue(new Error('Connection closed'));

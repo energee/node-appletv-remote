@@ -155,6 +155,17 @@ describe('CLI operations', () => {
     await expect(run(['text', 'get'])).rejects.toThrow(/^Operation failed$/);
     expect(AppleTV.prototype.close).toHaveBeenCalledOnce();
   });
+  it('sanitizes private text-read setup failures as well as operation failures', async () => {
+    vi.mocked(AppleTV.prototype.connectCompanion).mockRejectedValue(new Error('private field contents'));
+    await expect(run(['text', 'get'])).rejects.toThrow(/^Operation failed$/);
+    expect(console.error).not.toHaveBeenCalledWith(expect.stringContaining('private field contents'));
+    expect(AppleTV.prototype.close).toHaveBeenCalledOnce();
+  });
+  it('does not expose private text that resembles a JSON-mode diagnostic', async () => {
+    vi.spyOn(AppleTV.prototype, 'getText').mockRejectedValue(new Error('Unsupported in JSON mode: private field contents'));
+    await expect(run(['text', 'get'])).rejects.toThrow(/^Command is unsupported in JSON mode$/);
+    expect(console.error).not.toHaveBeenCalledWith(expect.stringContaining('private field contents'));
+  });
   it('dispatches control-center through the existing Companion PageDown action', async () => {
     vi.spyOn(AppleTV.prototype, 'pageDown').mockResolvedValue(undefined);
     vi.spyOn(AppleTV.prototype, 'sendKeyCommand');
