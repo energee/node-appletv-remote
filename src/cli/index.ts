@@ -232,7 +232,8 @@ async function connectCached(record: DeviceRecord, accepts: (device: DiscoveredD
     const hints: EndpointHints = { name: device.name, model: device.model, address: device.address, port: device.port,
       companionAddress: device.companionAddress, companionPort: device.companionPort,
       mrpAddress: device.mrpAddress, mrpPort: device.mrpPort, mrpEnabled: device.mrpEnabled,
-      dmapAddress: device.dmapAddress, dmapPort: device.dmapPort, raopAddress: device.raopAddress, raopPort: device.raopPort };
+      dmapAddress: device.dmapAddress, dmapPort: device.dmapPort, dmapService: device.dmapService,
+      raopAddress: device.raopAddress, raopPort: device.raopPort };
     if (JSON.stringify(record.hints) !== JSON.stringify(hints)) { record.hints = hints; store.upsert(record); await store.save(); }
     return result;
   } catch (error) {
@@ -276,7 +277,8 @@ async function connectSession(deviceId?: string, operations?: readonly SessionOp
       companionAddress: companion?.companionAddress ?? companion?.address ?? device.companionAddress ?? device.address,
       companionPort: companion?.companionPort ?? companion?.port ?? device.companionPort,
       dmapAddress: dmap?.dmapAddress ?? dmap?.address ?? device.dmapAddress ?? device.address,
-      dmapPort: dmap?.dmapPort ?? dmap?.port ?? device.dmapPort };
+      dmapPort: dmap?.dmapPort ?? dmap?.port ?? device.dmapPort,
+      dmapService: dmap?.dmapService ?? device.dmapService };
   };
   const accepts = (device: DiscoveredDeviceInfo) => {
     try { new DeviceSession(configuredDevice(device), options); return true; } catch { return false; }

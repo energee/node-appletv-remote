@@ -162,6 +162,16 @@ describe('storage', () => {
     await second.load();
     expect(second.hap('tv', 'airplay')?.serverId).toBe('server-c');
   });
+  it('preserves desktop service identity and an explicit Home Sharing credential', async () => {
+    const store = new MemoryStorage({ version: 1, devices: [{ key: 'music', aliases: ['music'],
+      credentials: { dmap: { guid: '11111111-2222-3333-4444-555555555555' } },
+      hints: { address: '192.0.2.10', port: 0, dmapPort: 3689, dmapService: 'desktop' } }] });
+    await store.load();
+    expect(store.resolveConnection('music', 'dmap')).toMatchObject({
+      dmapGuid: '11111111-2222-3333-4444-555555555555',
+      endpoint: { dmapService: 'desktop', port: 0, dmapPort: 3689 },
+    });
+  });
   it('loads a DMAP-only endpoint whose absent AirPlay port is zero', async () => {
     const store = new MemoryStorage({ version: 1, devices: [{ key: 'dmap:tv', aliases: ['dmap:tv'], hints: { address: '192.0.2.10', port: 0, dmapPort: 3689 } }] });
     await store.load();

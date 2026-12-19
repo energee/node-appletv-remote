@@ -120,6 +120,28 @@ describe('targeted mDNS', () => {
     } finally { resolver.close(); }
   });
 
+  it('queries desktop Home Sharing services through targeted mDNS', async () => {
+    const { socket: responder, port } = await bind('127.0.0.1');
+    const received = deferred<TargetedService>();
+    const instance = 'desktop._hscp._tcp.local';
+    const host = 'mac.local';
+    const machine = Buffer.from('Machine Name=Office Music');
+    responder.on('message', (request, rinfo) => {
+      if (!request.includes(Buffer.from('_hscp'))) return;
+      responder.send(packet(
+        rr('_hscp._tcp.local', 12, name(instance)),
+        rr(instance, 33, Buffer.concat([Buffer.from([0, 0, 0, 0, 0x0e, 0x69]), name(host)])),
+        rr(instance, 16, Buffer.concat([Buffer.from([machine.length]), machine])),
+        rr(host, 1, Buffer.from([192, 0, 2, 8])),
+      ), rinfo.port, rinfo.address);
+    });
+    const resolver = new TargetedMdns(parseTargets(['127.0.0.1']), received.resolve, error => { throw error; }, port);
+    try {
+      await resolver.start();
+      await expect(received.promise).resolves.toMatchObject({ type: 'hscp', port: 3689, txt: { 'machine name': 'Office Music' } });
+    } finally { resolver.close(); }
+  });
+
   it('accepts an IPv4 multicast reply on the selected loopback interface', async () => {
     const { socket: responder, port } = await bind('127.0.0.1');
     const instance = 'living-room._airplay._tcp.local';
