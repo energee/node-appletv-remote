@@ -364,8 +364,8 @@ export class DeviceSession extends EventEmitter {
     if (!operation) throw new Error('Unsupported key');
     if (this.streaming.owns(operation)) {
       if (action !== undefined && action !== 'singleTap') throw new Error('Active streams do not support input action modes');
-      await this.execute(operation);
-      return;
+      // None of the key-mapped operations is implemented by an owned stream (stop has no Key).
+      throw new Error(`Active ${this.streaming.active!.protocol} stream does not support ${operation}`);
     }
     const provider = this.select(operation)!;
     if (provider.client instanceof DmapClient) {
