@@ -544,11 +544,11 @@ const DMAP_COMMANDS = {
 
 /**
  * `atv dmap-pair <local-ipv4>`: advertise this computer as a Remote on the given local IPv4 interface,
- * show a random PIN to enter on the selected legacy Apple TV, and store the resulting pairing GUID
+ * show a random PIN to enter on the selected Apple TV or desktop app, and store the resulting pairing GUID
  * under the selected device's ID. Fails on lockout or expiry; Ctrl+C cancels and closes the server.
  */
 async function cmdDmapPair(localAddress: string) {
-  console.log('Scanning for legacy (DMAP) Apple TVs...');
+  console.log('Scanning for DMAP Apple TVs and Music/iTunes...');
   const device = await selectDevice((await scan({ timeout: 5000 })).filter((d) => d.dmapPort),
     'No DMAP devices found.', (d) => `${d.name} (${d.dmapAddress ?? d.address}:${d.dmapPort}) [${d.deviceId}]`);
   if (!device) return;
@@ -564,7 +564,9 @@ async function cmdDmapPair(localAddress: string) {
   let guid: string;
   try {
     await pairing.start();
-    console.log(`On ${device.name}, open Settings > General > Remotes, choose "${controllerName}" and enter PIN ${pin}.`);
+    console.log(device.dmapService === 'desktop'
+      ? `In Music/iTunes on ${device.name}, enable Home Sharing, then choose "${controllerName}" in Remote pairing (if available) and enter PIN ${pin}.`
+      : `On ${device.name}, open Settings > General > Remotes, choose "${controllerName}" and enter PIN ${pin}.`);
     // DmapPairing has no completion event; poll until it pairs, locks out after five wrong PINs, or expires.
     for (;;) {
       try { guid = pairing.finish(); break; } catch (error) {
@@ -696,8 +698,8 @@ function help(): void {
   atv output <add|remove|set> <id[,id...]> [device]
                                        ID = the receiver's AirPlay "psi" UUID, shown by "atv scan";
                                        its deviceid (MAC) or pi will time out
-  atv dmap-pair <local-ipv4>           Pair a legacy (DMAP) Apple TV; address is THIS computer's
-  atv dmap <command|state> [device]    Legacy DMAP control: ${Object.keys(DMAP_COMMANDS).join(', ')}
+  atv dmap-pair <local-ipv4>           Pair a DMAP Apple TV or Music/iTunes; address is THIS computer's
+  atv dmap <command|state> [device]    DMAP control: ${Object.keys(DMAP_COMMANDS).join(', ')}
   atv raop-stream <ipv4> <file-or-url> [--device <paired-selector>]
                                        Experimental: PCM16LE .pcm; compatible .wav; otherwise ffmpeg
                                        decodes/resamples local files and HTTP(S) URLs (pcm:https://... is raw PCM)
