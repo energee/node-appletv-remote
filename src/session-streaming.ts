@@ -1,0 +1,138 @@
+/** Owned, one-at-a-time media providers for DeviceSession; never retries a dispatched operation. */
+import { EventEmitter } from 'node:events';
+import { AirPlayPlaybackSession, type AirPlayFilePlaybackOptions, type AirPlayPlaybackOptions, type AirPlayPlaybackStatus } from './airplay-playback.js';
+import { RaopStream, type RaopMetadata, type RaopPcmSource, type RaopStreamOptions } from './raop/stream.js';
+import type { DiscoveredDeviceInfo } from './discovery.js';
+import type { SessionCredentials } from './session.js';
+
+export interface SessionPlaybackOptions extends AirPlayPlaybackOptions { signal?: AbortSignal; }
+export interface SessionFilePlaybackOptions extends AirPlayFilePlaybackOptions { signal?: AbortSignal; }
+/** Authentication belongs to the session; individual streams cannot silently replace it. */
+export type SessionPcmOptions = Omit<RaopStreamOptions, 'credentials' | 'legacySeed' | 'password'>;
+export interface SessionStream {
+  readonly protocol: 'airplay' | 'raop';
+  /** Resolves after explicit stop/natural completion, rejects on setup or streaming failure. */
+  readonly completion: Promise<void>;
+  /** Idempotently cancel setup/playback and release this stream's resources. */
+  stop(): Promise<void>;
+}
+export interface SessionPlayback extends SessionStream { getStatus(): Promise<AirPlayPlaybackStatus>; }
+export interface SessionAudio extends SessionStream {
+  setVolume(volume: number): Promise<void>;
+  setMetadata(metadata: RaopMetadata): Promise<void>;
+}
+interface Ownership {
+  handle: SessionStream;
+  cancel: () => void;
+}
+
+export class SessionStreaming extends EventEmitter {
+  private owned?: Ownership;
+  private closed = false;
+  constructor(private readonly device: DiscoveredDeviceInfo, private readonly credentials: SessionCredentials) { super(); }
+  get active(): SessionStream | undefined { return this.owned?.handle; }
+
+  private assertAvailable(): void {
+    if (this.closed) throw new Error('Session streaming is closed');
+    if (this.owned) throw new Error('Session already owns a stream');
+  }
+  private reserve(handle: SessionStream, cancel: () => void): Ownership {
+    const owner = { handle, cancel };
+    this.owned = owner;
+    return owner;
+  }
+  private release(owner: Ownership): void {
+    if (this.owned !== owner) return;
+    this.owned = undefined;
+    this.emit('ownership', undefined);
+  }
+
+  async playUrl(url: string, position = 0, options: SessionPlaybackOptions = {}): Promise<SessionPlayback> {
+    return this.play((provider) => provider.playUrl(url, position, options), options.signal);
+  }
+  async playFile(path: string, position = 0, options: SessionFilePlaybackOptions = {}): Promise<SessionPlayback> {
+    return this.play((provider) => provider.playFile(path, position, options), options.signal);
+  }
+  private async play(start: (provider: AirPlayPlaybackSession) => Promise<void>, signal?: AbortSignal): Promise<SessionPlayback> {
+    this.assertAvailable();
+    signal?.throwIfAborted();
+    if (!this.device.port) throw new Error('No AirPlay playback endpoint');
+    if (!this.credentials.airplay) throw new Error('Missing AirPlay playback credentials');
+    const provider = new AirPlayPlaybackSession(this.device.address, this.device.port, this.credentials.airplay);
+    let resolve!: () => void, reject!: (error: unknown) => void;
+    const completion = new Promise<void>((yes, no) => { resolve = yes; reject = no; });
+    void completion.catch(() => {});
+    const handle: SessionPlayback = {
+      protocol: 'airplay', completion,
+      stop: async () => { provider.close(); await completion; },
+      getStatus: () => provider.getStatus(),
+    };
+    const owner = this.reserve(handle, () => provider.close());
+    const finish = (error?: Error) => {
+      signal?.removeEventListener('abort', abort);
+      provider.removeListener('close', finish);
+      provider.removeListener('end', end);
+      this.release(owner);
+      if (error) reject(error); else resolve();
+    };
+    const abort = () => { provider.close(); };
+    const end = () => { provider.close(); };
+    provider.once('close', finish);
+    provider.once('end', end);
+    signal?.addEventListener('abort', abort, { once: true });
+    this.emit('ownership', handle);
+    try {
+      if (signal?.aborted) { provider.close(); signal.throwIfAborted(); }
+      await start(provider);
+      signal?.throwIfAborted();
+      if (this.owned !== owner) throw new Error('Playback canceled during setup');
+      return handle;
+    } catch (error) {
+      reject(error);
+      provider.close();
+      throw error;
+    }
+  }
+
+  streamPcm(source: RaopPcmSource, options: SessionPcmOptions = {}): SessionAudio {
+    this.assertAvailable();
+    options.signal?.throwIfAborted();
+    const { raopAddress, raopPort, raopTxt } = this.device;
+    if (!raopAddress || !raopPort || !raopTxt) throw new Error('No RAOP streaming endpoint or capabilities');
+    const provider = new RaopStream(raopAddress, raopPort, raopTxt);
+    const controller = new AbortController();
+    const abort = () => controller.abort(options.signal?.reason);
+    let running!: Promise<void>;
+    const handle: SessionAudio = {
+      protocol: 'raop', get completion() { return running; },
+      stop: async () => { controller.abort(); await running.catch(() => {}); },
+      setVolume: volume => provider.setVolume(volume),
+      setMetadata: metadata => provider.setMetadata(metadata),
+    };
+    const owner = this.reserve(handle, () => controller.abort());
+    options.signal?.addEventListener('abort', abort, { once: true });
+    if (options.signal?.aborted) abort();
+    const auth = this.credentials.raop;
+    running = provider.stream(source, {
+      ...options, signal: controller.signal,
+      credentials: auth?.hap ?? (provider.profile === 'airplay2' ? this.credentials.airplay : undefined),
+      legacySeed: auth?.legacySeed,
+      password: auth?.password,
+    }).finally(() => {
+      options.signal?.removeEventListener('abort', abort);
+      this.release(owner);
+    });
+    void running.catch(() => {});
+    this.emit('ownership', handle);
+    return handle;
+  }
+
+  async close(): Promise<void> {
+    this.closed = true;
+    const owner = this.owned;
+    if (!owner) return;
+    owner.cancel();
+    // Expected cancellation rejection remains observable on the caller's completion promise.
+    await owner.handle.completion.catch(() => {});
+  }
+}

@@ -1,5 +1,6 @@
 /** Authenticated AirPlay 2 URL playback over the tvOS 18+ remote-control queue. */
 import { createSocket, type Socket as DatagramSocket } from 'node:dgram';
+import { EventEmitter } from 'node:events';
 import { randomUUID, randomBytes } from 'node:crypto';
 import { constants, createReadStream, createWriteStream, promises as fs, type ReadStream, type Stats } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
@@ -205,7 +206,7 @@ function mediaTime(seconds: number): MediaTime {
 }
 
 /** One URL playback session. Keep it open while playing; close stops playback and frees all resources. */
-export class AirPlayPlaybackSession {
+export class AirPlayPlaybackSession extends EventEmitter<{ close: [error?: Error]; end: [] }> {
   private socket?: Socket;
   private events?: Socket;
   private timing?: DatagramSocket;
@@ -240,7 +241,7 @@ export class AirPlayPlaybackSession {
   private localFile?: LocalFileServer;
 
 
-  constructor(private host: string, private port: number, private credentials: HAPCredentials) {}
+  constructor(private host: string, private port: number, private credentials: HAPCredentials) { super(); }
 
   /**
    * Queue one local regular file through an opaque, temporary HTTP URL. The receiver must be able
@@ -416,7 +417,7 @@ export class AirPlayPlaybackSession {
       const received = info.playbackState ?? 'loading';
       if (typeof received !== 'string' || !['loading', 'playing', 'paused', 'stopped'].includes(received)) throw new Error('Invalid playback state');
       const state = received === 'playing' || received === 'paused' ? received : 'idle';
-      if (received === 'stopped') this.localFile?.close();
+      if (received === 'stopped') { this.localFile?.close(); queueMicrotask(() => this.emit('end')); }
       if (info.rate !== undefined && (typeof info.rate !== 'number' || !Number.isFinite(info.rate))) throw new Error('Invalid playback rate');
       return { state, duration: cmTime(info.duration), position: cmTime(info.position), rate: info.rate as number | undefined };
     } catch (error) { this.fail(error as Error); throw error; }
@@ -436,7 +437,7 @@ export class AirPlayPlaybackSession {
     }
     else if (event.type === 'playbackState' && typeof event.name === 'string') {
       this.pushedState = event.name;
-      if (event.name === 'stopped') this.localFile?.close();
+      if (event.name === 'stopped') { this.localFile?.close(); queueMicrotask(() => this.emit('end')); }
       if (event.name === 'playing' || event.name === 'paused') {
         this.playbackStarted = true;
         this.startupWaiter?.resolve();
@@ -454,6 +455,7 @@ export class AirPlayPlaybackSession {
 
   /** Stop by closing the dedicated connection; idempotent. */
   close(): void {
+    if (this.closed) return;
     this.closed = true;
     if (this.heartbeat) clearInterval(this.heartbeat);
     this.heartbeat = undefined;
@@ -469,6 +471,7 @@ export class AirPlayPlaybackSession {
     this.socket = undefined; this.events = undefined;
     this.cancelTimingBind?.(); this.cancelTimingBind = undefined;
     this.timing?.close(); this.timing = undefined;
+    this.emit('close', this.failure);
   }
 
   private fail(error: Error): void { this.failure ??= error; this.close(); }

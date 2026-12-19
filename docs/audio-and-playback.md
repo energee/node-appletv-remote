@@ -2,6 +2,55 @@
 
 AirPlay 2 URL playback (`AirPlayPlaybackSession`), explicitly selected legacy HTTP URL playback (`LegacyAirPlayPlaybackSession`), and PCM audio streaming (`RaopStream`).
 
+## Session-owned streaming
+
+`DeviceSession` retains the standalone providers and adds `playUrl`, `playFile`, and
+`streamPcm`. Use `transports: {}` for a streaming-only session without opening a
+remote-control connection. Playback uses the AirPlay address/port and `credentials.airplay`;
+PCM uses only `raopAddress`, `raopPort`, and `raopTxt`. Modern PCM reuses the same
+receiver's AirPlay pairing, or explicit `credentials.raop.hap`. Legacy PCM accepts
+only `credentials.raop.legacySeed` and/or `.password`; it never receives HAP keys.
+Discovery associations are unauthenticated: callers must trust the selected receiver.
+
+```typescript
+import { connectDevice, wavPcm } from 'node-appletv-remote';
+import { createReadStream } from 'node:fs';
+
+const session = await connectDevice(device, {
+  credentials: { airplay: credentials }, transports: {},
+});
+try {
+  const cancel = new AbortController();
+  const movie = await session.playFile('/media/movie.mp4', 0, {
+    signal: cancel.signal, startupTimeoutMs: 15000,
+  });
+  // playUrl(url, seconds, options) has the same ownership/cancellation policy.
+  console.log(await movie.getStatus());
+  await movie.stop(); // also closes the temporary local-file listener
+
+  const audio = session.streamPcm(wavPcm(createReadStream('/media/track.wav')), {
+    volume: 50,
+  });
+  await audio.completion; // finite source, silence tail, and bounded teardown
+} finally {
+  await session.close();
+}
+```
+
+Exactly one owned stream is allowed, including setup: overlapping attempts reject,
+rather than interrupting or queueing behind the first. `activeStream` exposes its
+handle. URL/file methods resolve on acceptance (or opt-in confirmed startup), not
+completion. Their handle's `completion` settles on stop, confirmed end, or failure;
+`idle` alone never proves completion. PCM returns its handle immediately and its
+`completion` rejects on abort, authentication, source, or transport failure.
+`stop()` waits for cleanup (PCM cancellation remains visible on `completion`).
+An AbortSignal cancels setup as well as active playback. `session.close()` cancels
+and cleans up owned resources even during setup; it is idempotent. Keep the session
+open while playing. No failed operation is replayed or downgraded.
+
+At this entry point URL/file playback uses modern AirPlay; standalone explicit
+legacy HTTP playback remains available below.
+
 ## Media URL playback (AirPlay 2)
 
 ```typescript
