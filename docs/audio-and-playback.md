@@ -17,7 +17,7 @@ import { connectDevice, wavPcm } from 'node-appletv-remote';
 import { createReadStream } from 'node:fs';
 
 const session = await connectDevice(device, {
-  credentials: { airplay: credentials }, transports: {},
+  credentials: { airplay: credentials }, transports: {}, playbackMode: 'modern',
 });
 try {
   const cancel = new AbortController();
@@ -48,8 +48,8 @@ An AbortSignal cancels setup as well as active playback. `session.close()` cance
 and cleans up owned resources even during setup; it is idempotent. Keep the session
 open while playing. No failed operation is replayed or downgraded.
 
-At this entry point URL/file playback uses modern AirPlay; standalone explicit
-legacy HTTP playback remains available below.
+URL/file playback uses conservative automatic selection unless `playbackMode` or a
+per-call `mode` explicitly selects a protocol. See the policy and evidence limits below.
 
 ### Active controls and externally started playback
 
@@ -79,6 +79,58 @@ replace a later owner. Device power, navigation and text input remain device con
 Externally started playback does not acquire session ownership: normal MRP/Companion
 routing continues, and the session does not pretend it can stop a sender it does
 not own. Closing a session only stops streams created through that session.
+
+### Modern versus legacy URL/file selection (experimental, #174)
+
+`selectAirPlayPlayback(device, mode?)` exposes the same pre-dispatch policy used by
+session `playUrl`/`playFile`. The handle's `mode` reports the selected implementation.
+A per-call `{ mode: 'modern' | 'legacy' | 'auto' }` overrides `SessionOptions.playbackMode`
+(default `auto`). Overrides bypass advertisement heuristics, not credential validation.
+No connection or authentication probe is used to choose the mode, and any failure after
+selection is final: there is no downgrade, protocol retry or automatic credential change.
+
+Automatic selection reads only the selected `_airplay._tcp` service's normalized
+`airplayTxt`, not RAOP audio capabilities or the presence of stored credentials:
+
+| Evidence | Candidate path |
+|---|---|
+| AppleTV generation 4+, `osvers` 18+, video play queue (bit 33), unified media control (38), CoreUtils pairing/encryption (48), and video v2 (49) | Modern authenticated queue |
+| AppleTV generation 1–3, video v1 (bit 0), no modern bits above, and no contradictory `osvers` 18+ | Legacy HTTP |
+| Missing/malformed capabilities, conflicting `ft`/`features` or model fields, partial modern signals, unknown/non-Apple models, or other versions | Reject before dispatch; require explicit mode |
+
+Feature words are low word first (`0xLOW,0xHIGH`). The named signals follow
+[pyatv 0.18.0's feature definitions and protocol guidance](https://github.com/postlund/pyatv/blob/v0.18.0/pyatv/protocols/airplay/utils.py).
+This policy is deliberately stricter than pyatv's general AirPlay-v1/v2 audio
+heuristic: audio pairing bits alone do not prove this library's type-130 URL queue.
+`srcvers` is retained as service evidence but no unverified source-version cutoff
+is used. Advertisements can be spoofed and do not establish receiver identity.
+
+Modern mode requires `credentials.airplay` HAP keys. Legacy mode uses only
+`credentials.legacyAirplay` (`LegacyPairSetup` result); when AirPlay HAP credentials
+also exist, explicit `legacyAirplay: null` is required to opt in to password-free
+legacy playback rather than silently discarding those keys. Legacy credentials are
+never converted to HAP. Legacy nonzero start seconds require `{ duration }` for
+conversion to `Start-Position` in `0..1`; modern start seconds remain absolute
+CMTime and never become a fraction. Legacy startup confirmation is unsupported and
+`startupTimeoutMs` rejects before dispatch. Both file paths share the same bounded
+temporary-server implementation. Legacy handle `stop()` sends one HTTP `/stop`;
+session `close()`/abort releases sockets/listeners without promising receiver state.
+
+**Evidence status:** [existing recorded tests](plans/release-0.5.0.md#results-2026-10-26-to-2026-10-27)
+confirm standalone modern HLS on
+AppleTV5,3 and AppleTV6,2 / tvOS 26.6 (23L773), and modern seeking on AppleTV6,2 /
+26.6.1. Progressive MP4 remains limited as described below. Those observations did
+not include a sanitized feature/version advertisement tied to automatic selection.
+There is no physical legacy URL-playback capture or verified PIN receiver result;
+[#82](https://github.com/energee/node-appletv-remote/issues/82) remains the legacy
+hardware gate. Test advertisements in this change are synthetic, not hardware
+evidence. Neither candidate policy is claimed as automatically compatible with
+representative receivers until #174's hardware gate is completed.
+
+For that gate, record only model, OS/build, AirPlay `features`/`ft` and `srcvers`,
+selected mode, media type, start semantics, visible playback and completion/stop
+result for each modern and legacy path; omit names, addresses, device identifiers,
+pairing keys and full TXT dumps. No physical receiver was accessed for this change.
 
 ## Media URL playback (AirPlay 2)
 
@@ -181,8 +233,9 @@ test. Receiver status alone does not confirm that a frame is visible.
 ## Legacy AirPlay URL playback (experimental, #82)
 
 `LegacyAirPlayPlaybackSession` is a separate, explicitly selected HTTP protocol. It is
-not a fallback from failed AirPlay 2 authentication or playback, and no TXT/version
-heuristic selects it automatically. The receiver must fetch the HTTP(S) media URL itself.
+not a fallback from failed AirPlay 2 authentication or playback. The standalone class
+does not select protocols; the session's experimental capability policy is described
+above. The receiver must fetch the HTTP(S) media URL itself.
 
 ```typescript
 import { LegacyAirPlayPlaybackSession } from 'node-appletv-remote';
@@ -202,6 +255,8 @@ third argument. The seed-derived two-message `/pair-verify` runs on the control 
 before `/play`; it reuses the legacy RAOP proof routine. HAP credentials are not interchangeable.
 An unsupported verification reply or HTTP 401 fails closed; HTTP password Digest is
 not implemented or inferred from the RAOP protection space.
+`playFile(path, position?, { address?, duration? })` shares the modern temporary-file
+listener's snapshot, range, binding and cancellation protections.
 
 `position` is seconds. A nonzero value requires known positive finite `duration` and
 cannot exceed it; the sender converts to legacy `Start-Position` in `0..1`. Each
@@ -217,8 +272,9 @@ an active session's `stopped` notice closes both sockets after the acknowledgeme
 Status comes from XML `/playback-info`. Frames are limited to 1 MiB, requests time
 out after five seconds, and malformed/framing/connection errors fail the whole
 session. Only the canonical external Apple plist DTD is accepted; internal subsets,
-entities and binary plist bodies are rejected. There is no local-file server,
-polling loop, `/rate` or `/scrub` API. `close()` releases local sockets and waiters;
+entities and binary plist bodies are rejected. There is no polling loop, `/rate` or
+`/scrub` API. `stop()` sends one `/stop` before closing; HTTP success alone does not
+prove a visible stop. `close()` releases local sockets, file listeners and waiters;
 it does not send `/stop` or guarantee the receiver's resulting playback state.
 
 Actual TCP peers verify password-free play, XML status, fragmented/coalesced reverse

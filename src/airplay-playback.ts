@@ -70,7 +70,12 @@ function parseRange(value: string | undefined, size: number): ByteRange | undefi
   return { start, end: Math.min(requestedEnd, size - 1) };
 }
 
-async function routedAddress(host: string, port: number): Promise<string> {
+/** Shared by the modern and legacy temporary-file providers; not re-exported from the package. */
+export async function localMediaAddress(host: string, port: number, address?: string): Promise<string> {
+  if (address !== undefined) {
+    if (address.includes('%') || !isIP(address) || address === '0.0.0.0' || (isIP(address) === 6 && /^[.:0]+$/.test(address))) throw new Error('Local media address must be a concrete unscoped IP address');
+    return address;
+  }
   const remote = await lookup(host);
   const socket = createSocket(remote.family === 6 ? 'udp6' : 'udp4');
   try {
@@ -84,7 +89,8 @@ async function routedAddress(host: string, port: number): Promise<string> {
   }
 }
 
-class LocalFileServer {
+/** Shared temporary-file implementation, internal to the playback providers. */
+export class LocalFileServer {
   private readonly server: Server;
   private readonly streams = new Set<ReadStream>();
   private listening = false;
@@ -252,8 +258,7 @@ export class AirPlayPlaybackSession extends EventEmitter<{ close: [error?: Error
     if (this.started || this.closed) throw new Error('Playback session already started or closed');
     this.started = true;
     try {
-      const address = options.address ?? await routedAddress(this.host, this.port);
-      if (address.includes('%') || !isIP(address) || address === '0.0.0.0' || (isIP(address) === 6 && /^[.:0]+$/.test(address))) throw new Error('Local media address must be a concrete unscoped IP address');
+      const address = await localMediaAddress(this.host, this.port, options.address);
       const localFile = await LocalFileServer.open(path, address, error => this.fail(error), this.cancellation.signal);
       this.localFile = localFile;
       this.started = false;

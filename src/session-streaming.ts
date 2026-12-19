@@ -2,6 +2,8 @@
 import { EventEmitter } from 'node:events';
 import { AirPlayPlaybackSession, type AirPlayFilePlaybackOptions, type AirPlayPlaybackOptions, type AirPlayPlaybackStatus } from './airplay-playback.js';
 import { RaopStream, type RaopMetadata, type RaopPcmSource, type RaopStreamOptions } from './raop/stream.js';
+import { LegacyAirPlayPlaybackSession } from './legacy-airplay-playback.js';
+import { selectAirPlayPlayback, type AirPlayPlaybackMode } from './playback-selection.js';
 import type { DiscoveredDeviceInfo } from './discovery.js';
 import type { SessionCredentials, SessionOperation } from './session.js';
 import type { FeatureAvailability } from './appletv.js';
@@ -14,8 +16,14 @@ const OWNED_OPERATIONS: Partial<Record<SessionOperation, true>> = {
   requestPlaybackQueue: true, requestArtwork: true,
 };
 
-export interface SessionPlaybackOptions extends AirPlayPlaybackOptions { signal?: AbortSignal; }
-export interface SessionFilePlaybackOptions extends AirPlayFilePlaybackOptions { signal?: AbortSignal; }
+export interface SessionPlaybackOptions extends AirPlayPlaybackOptions {
+  signal?: AbortSignal;
+  /** Per-call override takes precedence over the session's mode. */
+  mode?: AirPlayPlaybackMode;
+  /** Known duration for converting nonzero legacy start seconds to a relative fraction. */
+  duration?: number;
+}
+export interface SessionFilePlaybackOptions extends SessionPlaybackOptions, AirPlayFilePlaybackOptions {}
 /** Authentication belongs to the session; individual streams cannot silently replace it. */
 export type SessionPcmOptions = Omit<RaopStreamOptions, 'credentials' | 'legacySeed' | 'password'>;
 export interface SessionStream {
@@ -27,6 +35,7 @@ export interface SessionStream {
 }
 export interface SessionPlayback extends SessionStream {
   readonly protocol: 'airplay';
+  readonly mode: 'modern' | 'legacy';
   getStatus(): Promise<AirPlayPlaybackStatus>;
 }
 export interface SessionAudio extends SessionStream {
@@ -44,7 +53,8 @@ export class SessionStreaming extends EventEmitter {
   private closed = false;
   private snapshot = new NowPlayingInfo({ hasPlayback: false }, {});
   private acceptedVolume?: number;
-  constructor(private readonly device: DiscoveredDeviceInfo, private readonly credentials: SessionCredentials) { super(); }
+  constructor(private readonly device: DiscoveredDeviceInfo, private readonly credentials: SessionCredentials,
+    private readonly mode: AirPlayPlaybackMode = 'auto') { super(); }
   get active(): SessionPlayback | SessionAudio | undefined { return this.owned?.handle; }
   get nowPlaying(): NowPlayingInfo { return this.snapshot; }
   get volume(): number | undefined { return this.acceptedVolume; }
@@ -74,23 +84,38 @@ export class SessionStreaming extends EventEmitter {
   }
 
   async playUrl(url: string, position = 0, options: SessionPlaybackOptions = {}): Promise<SessionPlayback> {
-    return this.play((provider) => provider.playUrl(url, position, options), options.signal);
+    return this.play((provider) => provider.playUrl(url, position, options), options);
   }
   async playFile(path: string, position = 0, options: SessionFilePlaybackOptions = {}): Promise<SessionPlayback> {
-    return this.play((provider) => provider.playFile(path, position, options), options.signal);
+    return this.play((provider) => provider.playFile(path, position, options), options);
   }
-  private async play(start: (provider: AirPlayPlaybackSession) => Promise<void>, signal?: AbortSignal): Promise<SessionPlayback> {
+  private async play(start: (provider: AirPlayPlaybackSession | LegacyAirPlayPlaybackSession) => Promise<void>, options: SessionPlaybackOptions): Promise<SessionPlayback> {
     this.assertAvailable();
+    const { signal } = options;
     signal?.throwIfAborted();
     if (!this.device.port) throw new Error('No AirPlay playback endpoint');
-    if (!this.credentials.airplay) throw new Error('Missing AirPlay playback credentials');
-    const provider = new AirPlayPlaybackSession(this.device.address, this.device.port, this.credentials.airplay);
+    const { mode } = selectAirPlayPlayback(this.device, options.mode ?? this.mode);
+    let provider: AirPlayPlaybackSession | LegacyAirPlayPlaybackSession;
+    if (mode === 'modern') {
+      if (!this.credentials.airplay) throw new Error('Modern playback requires AirPlay HAP credentials, not legacy credentials');
+      provider = new AirPlayPlaybackSession(this.device.address, this.device.port, this.credentials.airplay);
+    } else {
+      if (options.startupTimeoutMs !== undefined) throw new Error('Legacy playback does not support startup confirmation');
+      if (this.credentials.airplay && this.credentials.legacyAirplay === undefined) {
+        throw new Error('HAP credentials cannot be used for legacy playback; supply legacyAirplay credentials or explicit null for password-free playback');
+      }
+      provider = new LegacyAirPlayPlaybackSession(this.device.address, this.device.port, this.credentials.legacyAirplay ?? undefined);
+    }
     let resolve!: () => void, reject!: (error: unknown) => void;
     const completion = new Promise<void>((yes, no) => { resolve = yes; reject = no; });
     void completion.catch(() => {});
     const handle: SessionPlayback = {
-      protocol: 'airplay', completion,
-      stop: async () => { provider.close(); await completion; },
+      protocol: 'airplay', mode, completion,
+      stop: async () => {
+        if (provider instanceof LegacyAirPlayPlaybackSession) await provider.stop();
+        else provider.close();
+        await completion;
+      },
       getStatus: async () => {
         const status = await provider.getStatus();
         if (this.owned === owner) {
@@ -108,14 +133,14 @@ export class SessionStreaming extends EventEmitter {
     const finish = (error?: Error) => {
       signal?.removeEventListener('abort', abort);
       provider.removeListener('close', finish);
-      provider.removeListener('end', end);
+      if (provider instanceof AirPlayPlaybackSession) provider.removeListener('end', end);
       this.release(owner);
       if (error) reject(error); else resolve();
     };
     const abort = () => { provider.close(); };
     const end = () => { provider.close(); };
     provider.once('close', finish);
-    provider.once('end', end);
+    if (provider instanceof AirPlayPlaybackSession) provider.once('end', end);
     signal?.addEventListener('abort', abort, { once: true });
     this.emit('ownership', handle);
     try {

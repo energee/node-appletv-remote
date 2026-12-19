@@ -58,6 +58,8 @@ export interface DiscoveredDeviceInfo {
   dmapPort?: number;
   /** Shared primary-protocol address when joined; caller-supplied endpoints require explicit trust. */
   dmapAddress?: string;
+  /** Normalized AirPlay service capabilities/version evidence; advertisements are unauthenticated. */
+  airplayTxt?: Readonly<Record<string, string>>;
   /** AirPlay `psi` TXT value: the ID to pass to AppleTV output routing (add/remove/setOutputDevices). */
   airplayPsi?: string;
   /** `_raop._tcp` audio port; pass with raopAddress and raopTxt to `new RaopStream(...)`. */
@@ -89,6 +91,8 @@ export class DiscoveredDevice {
   dmapPort?: number;
   /** Shared primary-protocol address when joined; caller-supplied endpoints require explicit trust. */
   dmapAddress?: string;
+  /** Normalized AirPlay service capabilities/version evidence; advertisements are unauthenticated. */
+  airplayTxt?: Readonly<Record<string, string>>;
   /** AirPlay `psi` TXT value: the ID to pass to AppleTV output routing (add/remove/setOutputDevices). */
   airplayPsi?: string;
   /** `_raop._tcp` audio port; pass with raopAddress and raopTxt to `new RaopStream(...)`. */
@@ -113,6 +117,7 @@ export class DiscoveredDevice {
     this.dmapPort = info.dmapPort;
     this.dmapAddress = info.dmapAddress;
     this.airplayPsi = info.airplayPsi;
+    this.airplayTxt = info.airplayTxt;
     this.raopPort = info.raopPort;
     this.raopAddress = info.raopAddress;
     this.raopTxt = info.raopTxt;
@@ -240,6 +245,7 @@ export async function scan(options: ScanOptions = {}): Promise<DiscoveredDevice[
           mrpPort: mrp?.service.port, mrpAddress: sharedAddress(mrp),
           mrpEnabled: mrp ? !(build >= 19) : undefined,
           airplayPsi: airplay?.txt.psi,
+          airplayTxt: airplay?.txt,
           raopPort: raop?.service.port, raopAddress: sharedAddress(raop), raopTxt: raop?.txt,
         });
       });

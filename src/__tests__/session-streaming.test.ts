@@ -7,6 +7,7 @@ import type { RaopStreamOptions } from '../raop/stream.js';
 const state = vi.hoisted(() => ({
   playback: [] as Array<EventEmitter & { close: () => void; host: string; port: number; credentials: unknown; file?: string }>,
   audio: [] as Array<{ address: string; port: number; options?: RaopStreamOptions }>,
+  legacy: [] as Array<{ credentials: unknown; playUrl: (...args: unknown[]) => Promise<void>; stop: () => Promise<void> }>,
   fail: false, pending: false,
 }));
 // Hoisted mock factory: the import intentionally supplies the provider-module boundary.
@@ -25,6 +26,19 @@ vi.mock('../airplay-playback.js', async () => {
     close() { if (!this.closed) { this.closed = true; this.emit('close'); } }
   } };
 });
+// Hoisted factory keeps the standalone legacy provider at the same module test seam.
+vi.mock('../legacy-airplay-playback.js', async () => {
+  const { EventEmitter } = await import('node:events');
+  return { LegacyAirPlayPlaybackSession: class extends EventEmitter {
+    constructor(_host: string, _port: number, readonly credentials: unknown) { super(); state.legacy.push(this); }
+    playUrl = vi.fn(async (..._args: unknown[]) => { if (state.fail) throw new Error('Legacy authentication rejected'); });
+    async playFile() {}
+    async getStatus() { return { state: 'playing' }; }
+    stop = vi.fn(async () => { this.close(); });
+    close() { this.emit('close'); }
+  } };
+});
+
 vi.mock('../raop/stream.js', () => ({ RaopStream: class {
   readonly profile = 'airplay2';
   options?: RaopStreamOptions;
@@ -43,9 +57,10 @@ vi.mock('../raop/stream.js', () => ({ RaopStream: class {
 const keys = { clientId: 'controller', serverId: 'receiver', clientLTSK: Buffer.alloc(32), clientLTPK: Buffer.alloc(32), serverLTPK: Buffer.alloc(32) };
 const device: DiscoveredDeviceInfo = {
   name: 'Receiver', address: '192.0.2.1', port: 7000, model: 'AppleTV6,2', deviceId: 'test',
+  airplayTxt: { model: 'AppleTV6,2', osvers: '26.6', features: '0x1,0x30042' },
   raopAddress: '192.0.2.2', raopPort: 5000, raopTxt: { features: '0x0,0x10000' },
 };
-beforeEach(() => { state.playback.length = 0; state.audio.length = 0; state.fail = state.pending = false; });
+beforeEach(() => { state.playback.length = 0; state.audio.length = 0; state.legacy.length = 0; state.fail = state.pending = false; });
 async function session(info = device) {
   const value = new DeviceSession(info, { credentials: { airplay: keys }, transports: {} });
   await value.connect();
@@ -75,6 +90,7 @@ describe('session-owned media', () => {
     state.fail = true;
     await expect(value.playUrl('https://example.test/movie')).rejects.toThrow('Authentication rejected');
     expect(state.playback).toHaveLength(1);
+    expect(state.legacy).toHaveLength(0);
     expect(value.activeStream).toBeUndefined();
     await value.close();
   });
@@ -94,6 +110,42 @@ describe('session-owned media', () => {
     expect(value.activeStream).toBeUndefined();
     await value.close();
   });
+  it('honors per-call overrides over the session mode and dispatches legacy exactly once', async () => {
+    const value = new DeviceSession(device, {
+      transports: {}, playbackMode: 'modern', credentials: { airplay: keys, legacyAirplay: null },
+    });
+    await value.connect();
+    const playback = await value.playUrl('https://example.test/movie', 5, { mode: 'legacy', duration: 20 });
+    expect(playback.mode).toBe('legacy');
+    expect(state.playback).toHaveLength(0);
+    expect(state.legacy[0].playUrl).toHaveBeenCalledWith('https://example.test/movie', 5, { mode: 'legacy', duration: 20 });
+    await value.execute('stop');
+    expect(state.legacy[0].stop).toHaveBeenCalledOnce();
+    state.fail = true;
+    await expect(value.playUrl('https://example.test/movie', 0, { mode: 'legacy' })).rejects.toThrow('Legacy authentication rejected');
+    expect(state.legacy).toHaveLength(2);
+    expect(state.playback).toHaveLength(0);
+    await value.close();
+  });
+
+  it('rejects ambiguity and incompatible credentials before constructing a provider', async () => {
+    const value = await session({ ...device, airplayTxt: undefined });
+    await expect(value.playUrl('https://example.test/movie')).rejects.toThrow('Ambiguous');
+    await expect(value.playUrl('https://example.test/movie', 0, { mode: 'legacy' })).rejects.toThrow('HAP credentials cannot');
+    expect(state.playback).toHaveLength(0);
+    expect(state.legacy).toHaveLength(0);
+    await value.close();
+    const legacy = new DeviceSession({ ...device, model: 'AppleTV3,2', airplayTxt: { features: '0x1' } }, {
+      transports: {}, credentials: { legacyAirplay: null },
+    });
+    await legacy.connect();
+    await expect(legacy.playUrl('https://example.test/movie', 0, { mode: 'modern' })).rejects.toThrow('requires AirPlay HAP');
+    await expect(legacy.playUrl('https://example.test/movie', 0, { startupTimeoutMs: 10 })).rejects.toThrow('startup confirmation');
+    const playback = await legacy.playUrl('https://example.test/movie');
+    expect(playback.mode).toBe('legacy');
+    await legacy.close();
+  });
+
   it('cancels in-flight local-file setup on idempotent session close', async () => {
     const value = await session();
     state.pending = true;
