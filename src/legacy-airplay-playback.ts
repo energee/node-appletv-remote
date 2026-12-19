@@ -207,7 +207,7 @@ export class LegacyAirPlayPlaybackSession {
     try {
       this.reverseBuffer = Buffer.concat([this.reverseBuffer, chunk]);
       while (true) {
-        const event = parseHTTPMessage(this.reverseBuffer, MAX_MESSAGE_BYTES);
+        const event = parseHTTPMessage(this.reverseBuffer, MAX_MESSAGE_BYTES, 'x-apple-session-id');
         if (!event) return;
         this.reverseBuffer = this.reverseBuffer.subarray(event.totalSize);
         if (!/^POST \/event HTTP\/1\.1$/.test(event.startLine)) throw new Error('Invalid legacy AirPlay reverse event');

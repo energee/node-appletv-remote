@@ -49,9 +49,10 @@ export function hostForURL(host: string, encodeZone = true): string {
  * Header names are lower-cased; startLine preserves the request method or response status. Returns null until the headers
  * and `Content-Length` bytes of body have all arrived. Invalid lengths, duplicate Content-Length or Transfer-Encoding
  * headers, any Transfer-Encoding, headers over 64 KiB and bodies over `maxBody` (default 16 MiB) throw a protocol error.
- * Other repeated headers (including CSeq) keep the last value.
+ * Other repeated headers keep the last value unless the caller names a lower-case
+ * `uniqueHeader` that must not occur twice on this channel.
  */
-export function parseHTTPMessage(buf: Buffer, maxBody = 16 * 1024 * 1024): ParsedHTTP | null {
+export function parseHTTPMessage(buf: Buffer, maxBody = 16 * 1024 * 1024, uniqueHeader?: string): ParsedHTTP | null {
   const headerEnd = buf.indexOf('\r\n\r\n');
   if (headerEnd === -1) {
     if (buf.length > 65536) throw new Error('HTTP header size limit exceeded');
@@ -68,6 +69,7 @@ export function parseHTTPMessage(buf: Buffer, maxBody = 16 * 1024 * 1024): Parse
       const name = lines[i].substring(0, colonIdx).trim().toLowerCase();
       if ((name === 'content-length' || name === 'transfer-encoding') && Object.hasOwn(headers, name)) throw new Error('Duplicate framing header');
       if (name === 'transfer-encoding') throw new Error('Unsupported Transfer-Encoding');
+      if (name === uniqueHeader && Object.hasOwn(headers, name)) throw new Error(`Duplicate ${name} header`);
       headers[name] = lines[i].substring(colonIdx + 1).trim();
     }
   }

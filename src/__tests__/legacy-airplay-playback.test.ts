@@ -284,6 +284,7 @@ describe('LegacyAirPlayPlaybackSession', () => {
     ['empty notice', eventBody(Buffer.alloc(0))],
     ['unsupported state', event('invalid')],
     ['different session', event('stopped', '11111111-1111-4111-8111-111111111111')],
+    ['conflicting session headers', event('stopped', '11111111-1111-4111-8111-111111111111\r\nx-apple-session-id: 00000000-0000-0000-0000-000000000000')],
     ['oversized frame', Buffer.from('POST /event HTTP/1.1\r\nContent-Length: 1048577\r\n\r\n')],
   ])('rejects a %s reverse event without acknowledging it', async (_name, frame) => {
     const receiver = await peer();
