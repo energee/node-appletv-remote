@@ -64,7 +64,10 @@ export class InputResources {
     return (async function* () {
       try {
         resources.signal.throwIfAborted();
-        yield* chunks;
+        for await (const chunk of chunks) {
+          resources.signal.throwIfAborted();
+          yield chunk;
+        }
         resources.signal.throwIfAborted();
       } catch (error) {
         if (resources.signal.aborted) throw resources.signal.reason;
@@ -147,11 +150,12 @@ export async function decodeAudio(input: string | Readable, resources: InputReso
   const probe = live ? ['-probesize', '65536', '-analyzeduration', '1000000'] : [];
   const child = spawn('ffmpeg', ['-nostdin', '-v', 'error', ...probe, '-i', piped ? 'pipe:0' : input,
     '-f', 's16le', '-ar', '44100', '-ac', '2', 'pipe:1'], { stdio: [piped ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
-  let stderr = ''; let startupError: Error | undefined; let exitError: Error | undefined;
+  const stderr = Buffer.allocUnsafe(MAX_STDERR);
+  let stderrLength = 0; let startupError: Error | undefined; let exitError: Error | undefined;
   let exited = false; let stopping = false;
   let killTimer: NodeJS.Timeout | undefined;
   child.stderr!.on('data', (data: Buffer) => {
-    if (stderr.length < MAX_STDERR) stderr += data.toString('utf8', 0, MAX_STDERR - stderr.length);
+    stderrLength += data.copy(stderr, stderrLength, 0, MAX_STDERR - stderrLength);
   });
   child.stdout!.on('error', error => { if (!stopping) resources.fail(error); });
   const started = new Promise<void>((resolve, reject) => {
@@ -167,7 +171,7 @@ export async function decodeAudio(input: string | Readable, resources: InputReso
     clearTimeout(killTimer);
     if (!startupError && !stopping && (code !== 0 || typeof terminationSignal === 'string')) {
       // Decoder diagnostics can contain URLs embedded in playlists or tags. Redact them too.
-      const diagnostic = stderr.trim().replace(/https?:\/\/[^\s]+/gi, '[redacted URL]');
+      const diagnostic = stderr.toString('utf8', 0, stderrLength).trim().replace(/https?:\/\/[^\s]+/gi, '[redacted URL]');
       exitError = new Error(`ffmpeg exited ${terminationSignal ? `from ${terminationSignal}` : `with code ${code}`}${diagnostic ? `: ${diagnostic}` : ''}`);
       resources.fail(exitError);
     }
