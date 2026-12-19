@@ -79,6 +79,19 @@ it('closes a receiver that stops before startup without claiming playback', asyn
   expect(playback.close).toHaveBeenCalledOnce();
 });
 
+it('finishes a pushed stop without requesting another status reply', async () => {
+  const playback = session();
+  vi.mocked(playback.getStatus).mockResolvedValue({ state: 'playing' });
+  const pending = runMediaPlayback(args(), async () => playback, vi.fn());
+  await vi.advanceTimersByTimeAsync(0);
+  Object.assign(playback, { state: 'stopped' });
+  vi.mocked(playback.getStatus).mockRejectedValue(new Error('receiver no longer answers'));
+  await vi.advanceTimersByTimeAsync(500);
+  expect(await pending).toEqual({ accepted: true, observedPlayback: true, reason: 'completed' });
+  expect(playback.getStatus).toHaveBeenCalledOnce();
+  expect(playback.close).toHaveBeenCalledOnce();
+});
+
 it('cleans up a disconnected receiver after observed playback', async () => {
   const playback = session();
   vi.mocked(playback.getStatus).mockResolvedValueOnce({ state: 'playing' }).mockRejectedValue(new Error('connection closed'));

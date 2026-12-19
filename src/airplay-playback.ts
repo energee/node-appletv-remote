@@ -365,7 +365,7 @@ export class AirPlayPlaybackSession {
     });
   }
 
-  /** Last receiver playbackState pushed (loading/playing/paused/stopped), finer than getStatus().state; no round trip. */
+  /** Last pushed playbackState, or a polled terminal stopped state; finer than getStatus().state, with no round trip. */
   get state(): string | undefined { return this.pushedState; }
 
   /**
@@ -416,7 +416,10 @@ export class AirPlayPlaybackSession {
       const received = info.playbackState ?? 'loading';
       if (typeof received !== 'string' || !['loading', 'playing', 'paused', 'stopped'].includes(received)) throw new Error('Invalid playback state');
       const state = received === 'playing' || received === 'paused' ? received : 'idle';
-      if (received === 'stopped') this.localFile?.close();
+      if (received === 'stopped') {
+        this.pushedState = 'stopped';
+        this.localFile?.close();
+      }
       if (info.rate !== undefined && (typeof info.rate !== 'number' || !Number.isFinite(info.rate))) throw new Error('Invalid playback rate');
       return { state, duration: cmTime(info.duration), position: cmTime(info.position), rate: info.rate as number | undefined };
     } catch (error) { this.fail(error as Error); throw error; }
