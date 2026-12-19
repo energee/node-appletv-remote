@@ -918,13 +918,19 @@ function playbackData(info: NowPlayingInfo): Record<string, unknown> {
   };
 }
 
+/** Preserve classification without retaining private RTI error messages. */
+class SafeCommandError extends Error {
+  constructor(readonly data: Record<string, unknown>) { super(data.message as string); }
+}
+
 function jsonError(error: unknown): Record<string, unknown> {
+  if (error instanceof SafeCommandError) return error.data;
   const detail = error instanceof Error ? error.message : '';
   const protocol = error && typeof error === 'object' && 'errorCode' in error ? error.errorCode : undefined;
   let code = 'operation_failed';
   let message = 'Operation failed';
   if (error instanceof JsonOutputLimitError) { code = 'output_limit'; message = error.message; }
-  else if (/Unsupported in JSON mode/i.test(detail)) { code = 'unsupported'; message = detail; }
+  else if (/Unsupported in JSON mode/i.test(detail)) { code = 'unsupported'; message = 'Command is unsupported in JSON mode'; }
   else if (/No text field is focused|not focused/i.test(detail)) { code = 'text_unfocused'; message = 'No text field is focused'; }
   // "No configured implementation": no stored pairing's protocol can perform the operation.
   else if (error instanceof SyntaxError || /credentials|paired device|No configured implementation/i.test(detail)) {
@@ -1304,8 +1310,9 @@ export async function main(argv: string[], jsonInternal = false, context?: JsonO
       }
     default: throw new Error(`Unknown command: ${cmd}. Run "atv --help".`);
   }
-  const atv = await connectSession(device, [selectedOperation], undefined, context, true, selectedOperation === 'getText');
+  let atv: DeviceSession | undefined;
   try {
+    atv = await connectSession(device, [selectedOperation], undefined, context, true, selectedOperation === 'getText');
     context?.signal.throwIfAborted();
     const result = await operation(atv);
     // Give unacknowledged sends time to reach the TV before close() destroys the socket.
@@ -1320,16 +1327,11 @@ export async function main(argv: string[], jsonInternal = false, context?: JsonO
       for (const item of result) console.log(`${'bundleId' in item ? item.bundleId : item.id}\t${item.name}`);
     } else if (result !== undefined) console.log(result);
   } catch (error) {
-    // RTI failures can carry field contents. Keep them out of human errors as well as JSON.
-    if (selectedOperation === 'getText') {
-      const safe = jsonError(error);
-      const failure = new Error(safe.message as string);
-      if ('protocolCode' in safe) Object.assign(failure, { errorCode: safe.protocolCode });
-      commandFailure(failure, atv);
-    }
-    commandFailure(error, atv);
+    const failure = selectedOperation === 'getText' ? new SafeCommandError(jsonError(error)) : error;
+    if (atv) commandFailure(failure, atv);
+    throw failure;
   } finally {
-    await atv.close();
+    await atv?.close();
   }
 }
 
