@@ -239,6 +239,11 @@ On at follow-up. The sequence stopped before repeated sleep and post-sleep key d
 No state is inferred from acceptance, no failed action is retried automatically, and
 the full media/volume/power matrices remain open.
 
+On this model, [Companion-only testing](https://github.com/energee/node-appletv-remote/issues/83)
+also found that the default backward skip was acknowledged without a position change
+in Plex, although explicit 30-second skips worked in both directions. With AirPods,
+one acknowledged `volumeDown()` **increased** perceived volume. Do not use repeated
+decrements as a safety limit or rely on a cached level to confirm the direction.
 
 ## Media results, state and runtime availability
 
