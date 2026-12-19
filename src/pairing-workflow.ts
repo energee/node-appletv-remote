@@ -66,16 +66,20 @@ function defaultDriver(step: SetupStep, options: SetupOptions): SetupDriver {
   const { device, signal } = options;
   const protocol = step.protocol;
   if (protocol === 'dmap') {
-    if (!options.localAddress) throw new Error('DMAP pairing requires this controller\'s local IPv4 address');
-    const pin = String(randomInt(0, 10000)).padStart(4, '0');
-    const pairing = new DmapPairing({ name: options.controllerName ?? 'Node ATV Remote', address: options.localAddress, pin });
+    let pairing: DmapPairing | undefined;
     const client = new DmapClient(device);
     return {
-      async begin() { await pairing.start(); return { direction: 'enter-on-device', pin }; },
+      async begin() {
+        if (!options.localAddress) throw new Error('DMAP pairing requires this controller\'s local IPv4 address');
+        const pin = String(randomInt(0, 10000)).padStart(4, '0');
+        pairing = new DmapPairing({ name: options.controllerName ?? 'Node ATV Remote', address: options.localAddress, pin });
+        await pairing.start();
+        return { direction: 'enter-on-device', pin };
+      },
       async finish() {
         for (;;) {
           signal?.throwIfAborted();
-          try { return { guid: pairing.finish() }; }
+          try { return { guid: pairing!.finish() }; }
           catch (error) { if (!(error instanceof Error) || error.message !== 'DMAP remote is not paired') throw error; }
           await delay(100, undefined, { signal });
         }
@@ -84,7 +88,7 @@ function defaultDriver(step: SetupStep, options: SetupOptions): SetupDriver {
         if (!('guid' in credentials)) throw new Error('DMAP requires a pairing GUID');
         await client.connect(credentials.guid);
       },
-      async close() { client.close(); await pairing.close(); },
+      async close() { client.close(); await pairing?.close(); },
     };
   }
   if (protocol === 'raop') {
@@ -201,6 +205,7 @@ export async function setupDevice(options: SetupOptions): Promise<SetupResult> {
           signal?.throwIfAborted();
           if (store) {
             progress('saving');
+            signal?.throwIfAborted();
             await persistCredential(store, key, device, step.protocol, credential);
             result.persisted = true;
           }

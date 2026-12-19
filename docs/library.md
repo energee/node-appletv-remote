@@ -83,8 +83,9 @@ The caller selects a device and approves each missing service, including optiona
 unknown policies. Existing credentials are verified, never automatically replaced;
 disabled/unsupported services are skipped. Credentials stay separate by protocol.
 AirPlay and Companion use read-only pair-verify, standalone MRP opens an authenticated
-session, and DMAP logs in without issuing playback/control commands. DMAP requires
-`localAddress` (this controller's IPv4). Legacy RAOP PIN pairing returns a seed and
+session, and DMAP logs in without issuing playback/control commands. New DMAP pairing
+requires `localAddress` (this controller's IPv4); verifying saved DMAP credentials
+does not. Legacy RAOP PIN pairing returns a seed and
 is reported `paired-unverified`; AirPlay 2 RAOP uses AirPlay HAP setup instead.
 
 No storage is opened implicitly. Supply an already loaded `store` to save verified
@@ -108,7 +109,7 @@ values or PIN callback arguments.
 `not-needed`, `optional`, `mandatory` or `unknown`; `password` is `required`,
 `not-required` or `unknown`; `enabled` is a boolean or `unknown`. A listening
 port does not prove authentication requirements or usability. Missing or malformed
-TXT flags remain unknown. AirPlay access-control restrictions and disabled
+TXT flags and conflicting status aliases remain unknown. AirPlay access-control restrictions and disabled
 standalone MRP remain separate from receiver-password requirements.
 
 These unauthenticated advertisements are planning hints, not authorization.

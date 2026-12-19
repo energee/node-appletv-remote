@@ -25,6 +25,13 @@ it('separates access restrictions, PIN pairing and passwords', () => {
   expect(servicePolicy('companion', { rpfl: '0x4000' }).pairing).toBe('mandatory');
   expect(servicePolicy('mrp', { allowpairing: 'YES' }, true).pairing).toBe('optional');
 });
+it.each(['airplay', 'raop'] as const)('keeps conflicting %s status aliases unknown independently', protocol => {
+  expect(servicePolicy(protocol, { sf: '0', flags: '8' })).toMatchObject({ pairing: 'unknown', password: 'not-required' });
+  expect(servicePolicy(protocol, { sf: '0', flags: '80' })).toMatchObject({ pairing: 'not-needed', password: 'unknown' });
+  expect(servicePolicy(protocol, { sf: '80', flags: 'invalid' })).toMatchObject({ pairing: 'unknown', password: 'unknown' });
+  expect(servicePolicy(protocol, { sf: '8', flags: '200' })).toMatchObject({ pairing: 'mandatory', password: 'not-required' });
+  expect(servicePolicy(protocol, { sf: '0', flags: '80', pw: 'true' }).password).toBe('required');
+});
 it('reports independent mixed-service policies on the discovered device', async () => {
   vi.useFakeTimers();
   const pending = scan({ timeout: 10 });
