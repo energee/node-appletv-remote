@@ -222,6 +222,21 @@ describe('Power state', () => {
     expect(atv.powerState).toBe(PowerState.On);
     expect(await atv.fetchPowerState()).toBe(PowerState.Off);
   });
+  it.each([[Key.Suspend, 12], [Key.Wake, 13]] as const)('keeps the observed On state when %s is acknowledged without a transition', async (key, code) => {
+    const atv = makeAtv();
+    const { requests } = fakeCompanion(atv, new Map([['state', 3]]));
+    expect(await atv.fetchPowerState()).toBe(PowerState.On);
+    const changes = vi.fn();
+    atv.on('powerState', changes);
+
+    await atv.sendKeyCommand(key);
+    expect(atv.powerState).toBe(PowerState.On);
+    expect(await atv.fetchPowerState()).toBe(PowerState.On);
+    expect(changes).not.toHaveBeenCalled();
+    expect(requests.map(([id]) => id)).toEqual(['FetchAttentionState', '_hidC', 'FetchAttentionState']);
+    expect(requests[1][1]).toEqual(new Map([['_hidC', code], ['_hBtS', 2]]));
+  });
+
   it('retains MRP-only wake and system-sleep messages without optimistic state', async () => {
     const atv = makeAtv();
     const sent = fakeMrp(atv);
