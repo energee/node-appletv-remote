@@ -5,11 +5,12 @@ import { DmapClient } from '../dmap/client.js';
 import { DmapPairing } from '../dmap/pairing.js';
 import { NowPlayingInfo, PlaybackState } from '../now-playing-info.js';
 import { Readable } from 'node:stream';
+import type { DeviceSettings, EndpointHints } from '../storage.js';
 
-const raop = vi.hoisted(() => ({ services: [] as object[], created: [] as unknown[][], stream: vi.fn() }));
+const raop = vi.hoisted(() => ({ services: [] as object[], created: [] as unknown[][], stream: vi.fn(), settings: {} as DeviceSettings, hints: undefined as EndpointHints | undefined }));
 const raopInput = vi.hoisted(() => ({ open: vi.fn() }));
 vi.mock('node:fs', () => ({ realpathSync: (path: string) => path, existsSync: vi.fn(() => true), readFileSync: vi.fn((path: string) => path.endsWith('.atv-dmap.json') ? '{"device":"0x0123456789ABCDEF"}' : '{"device":"modern-credentials"}'), writeFileSync: vi.fn(), createReadStream: vi.fn(() => Readable.from([])) }));
-vi.mock('node:fs/promises', () => ({ readFile: async () => JSON.stringify({ version: 1, devices: [{ key: 'device', aliases: ['device'], credentials: { airplay: { clientId: 'client', clientLTSK: 'a'.repeat(64), clientLTPK: 'b'.repeat(64), serverLTPK: 'c'.repeat(64), serverId: 'server' }, companion: { clientId: 'companion', clientLTSK: 'd'.repeat(64), clientLTPK: 'e'.repeat(64), serverLTPK: 'f'.repeat(64), serverId: 'server' }, dmap: { guid: '0x0123456789ABCDEF' } } }] }), mkdir: async () => {}, writeFile: async () => {}, chmod: async () => {}, rename: async () => {}, rm: async () => {} }));
+vi.mock('node:fs/promises', () => ({ readFile: async () => JSON.stringify({ version: 1, devices: [{ key: 'device', aliases: ['device'], settings: raop.settings, hints: raop.hints, credentials: { airplay: { clientId: 'client', clientLTSK: 'a'.repeat(64), clientLTPK: 'b'.repeat(64), serverLTPK: 'c'.repeat(64), serverId: 'server' }, companion: { clientId: 'companion', clientLTSK: 'd'.repeat(64), clientLTPK: 'e'.repeat(64), serverLTPK: 'f'.repeat(64), serverId: 'server' }, dmap: { guid: '0x0123456789ABCDEF' } } }] }), mkdir: async () => {}, writeFile: async () => {}, chmod: async () => {}, rename: async () => {}, rm: async () => {} }));
 vi.mock('node:readline', () => ({ createInterface: () => ({ question: (_q: string, answer: (value: string) => void) => answer('1'), close() {} }) }));
 vi.mock('../discovery.js', async importOriginal => ({ ...(await importOriginal<typeof import('../discovery.js')>()), scan: vi.fn() }));
 vi.mock('bonjour-service', () => ({ Bonjour: class {
@@ -32,7 +33,7 @@ import { scan } from '../discovery.js';
 
 beforeEach(() => {
   vi.clearAllMocks();
-  raop.services = []; raop.created = []; raop.stream.mockResolvedValue(undefined);
+  raop.services = []; raop.created = []; raop.settings = {}; raop.hints = undefined; raop.stream.mockResolvedValue(undefined);
   raopInput.open.mockResolvedValue({ source: Buffer.alloc(4), close: vi.fn() });
   vi.stubEnv('ATV_SETTLE_MS', '0');
   vi.stubEnv('ATV_POST_SEND_MS', '0');
@@ -56,6 +57,18 @@ function expectNoIo(): void {
   expect(scan).not.toHaveBeenCalled();
   expect(raop.created).toHaveLength(0);
 }
+
+describe('persisted endpoint isolation', () => {
+  it('does not redirect Companion to an unrelated AirPlay address override', async () => {
+    raop.settings = { airplay: { endpoint: { address: '192.0.2.22' } } };
+    raop.hints = { address: '192.0.2.1', port: 7000, companionPort: 49152 };
+    vi.spyOn(AppleTV.prototype, 'channelUp').mockResolvedValue(undefined);
+    await run(['command', 'channel_up', 'device']);
+    expect(AppleTV.prototype.connectCompanion).toHaveBeenCalledOnce();
+    expect(vi.mocked(AppleTV.prototype.connectCompanion).mock.instances[0]).toMatchObject({ address: '192.0.2.22', companionAddress: '192.0.2.1' });
+    expect(scan).not.toHaveBeenCalled();
+  });
+});
 
 describe('button action modes', () => {
   it.each([
