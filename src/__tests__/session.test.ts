@@ -200,7 +200,7 @@ describe('operation policy', () => {
 describe('owned stream routing on mixed control sessions', () => {
   const streamingDevice = { ...device, raopAddress: '127.0.0.2', raopPort: 5000, raopTxt: {} };
   it('owns stop, absolute volume and metadata without claiming pause or falling back', async () => {
-    const session = new DeviceSession(streamingDevice, { credentials, preferences: { setVolume: 'companion' } });
+    const session = new DeviceSession(streamingDevice, { credentials, preferences: { setVolume: 'companion', getState: 'mrp' } });
     await session.connect();
     const ownership: unknown[] = [];
     session.on('streamOwnership', value => ownership.push(value));
@@ -225,6 +225,22 @@ describe('owned stream routing on mixed control sessions', () => {
     await expect(session.execute('setVolume', 40)).rejects.toThrow('Stream volume rejected');
     await expect(session.execute('pause')).rejects.toThrow('does not support');
     await expect(session.sendKeyCommand(Key.Play)).rejects.toThrow('does not support');
+    for (const operation of ['addOutputDevices', 'removeOutputDevices', 'setOutputDevices'] as const) {
+      expect(session.featureAvailability(operation)).toBe('unsupported');
+      await expect(session.execute(operation, ['unrelated-output'])).rejects.toThrow('does not support');
+    }
+    const keyboard = vi.fn();
+    const textInput = vi.fn();
+    session.on('keyboard', keyboard);
+    session.on('textInput', textInput);
+    state.mrp[0].emit('mrp-message', { type: MessageType.Keyboard, '.keyboardMessage': { state: 0 } });
+    state.mrp[0].emit('mrp-message', { type: MessageType.TextInput, '.textInputMessage': { text: 'ignored' } });
+    expect(keyboard).not.toHaveBeenCalled();
+    expect(textInput).not.toHaveBeenCalled();
+    state.mrp[1].emit('mrp-message', { type: MessageType.Keyboard, '.keyboardMessage': { state: 1, attributes: { title: 'Search' } } });
+    state.mrp[1].emit('mrp-message', { type: MessageType.TextInput, '.textInputMessage': { text: 'query' } });
+    expect(keyboard).toHaveBeenCalledWith(expect.objectContaining({ focused: true, title: 'Search' }));
+    expect(textInput).toHaveBeenCalledWith(expect.objectContaining({ text: 'query' }));
     expect(state.mrp[0].bytes).toHaveLength(controlBytes);
     expect(state.companion[0].requests).toHaveLength(companionRequests);
     await session.execute('stop');

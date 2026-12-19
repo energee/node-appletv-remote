@@ -1,6 +1,6 @@
 /** Authenticated AirPlay 2 URL playback over the tvOS 18+ remote-control queue. */
 import { createSocket, type Socket as DatagramSocket } from 'node:dgram';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { randomUUID, randomBytes } from 'node:crypto';
 import { constants, createReadStream, createWriteStream, promises as fs, type ReadStream, type Stats } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
@@ -71,22 +71,27 @@ function parseRange(value: string | undefined, size: number): ByteRange | undefi
 }
 
 /** Shared by the modern and legacy temporary-file providers; not re-exported from the package. */
-export async function localMediaAddress(host: string, port: number, address?: string): Promise<string> {
+export async function localMediaAddress(host: string, port: number, address: string | undefined, signal: AbortSignal): Promise<string> {
+  signal.throwIfAborted();
   if (address !== undefined) {
     if (address.includes('%') || !isIP(address) || address === '0.0.0.0' || (isIP(address) === 6 && /^[.:0]+$/.test(address))) throw new Error('Local media address must be a concrete unscoped IP address');
     return address;
   }
-  const remote = await lookup(host);
-  const socket = createSocket(remote.family === 6 ? 'udp6' : 'udp4');
+  let rejectAbort!: (reason: unknown) => void;
+  const aborted = new Promise<never>((_resolve, reject) => { rejectAbort = reject; });
+  const abort = () => rejectAbort(signal.reason);
+  signal.addEventListener('abort', abort, { once: true });
   try {
-    await new Promise<void>((resolve, reject) => {
-      socket.once('error', reject);
-      socket.connect(port, remote.address, () => { socket.removeListener('error', reject); resolve(); });
-    });
-    return socket.address().address;
-  } finally {
-    socket.close();
-  }
+    const remote = await Promise.race([lookup(host), aborted]);
+    signal.throwIfAborted();
+    const socket = createSocket(remote.family === 6 ? 'udp6' : 'udp4');
+    try {
+      const connected = once(socket, 'connect', { signal });
+      socket.connect(port, remote.address);
+      await connected;
+      return socket.address().address;
+    } finally { socket.close(); }
+  } finally { signal.removeEventListener('abort', abort); }
 }
 
 /** Shared temporary-file implementation, internal to the playback providers. */
@@ -95,6 +100,7 @@ export class LocalFileServer {
   private readonly streams = new Set<ReadStream>();
   private listening = false;
   private closed = false;
+  private cleanup?: Promise<void>;
 
   private constructor(
     private readonly snapshot: string,
@@ -155,13 +161,16 @@ export class LocalFileServer {
     return `http://${hostForURL(address.address)}:${address.port}/${this.token}`;
   }
 
-  close(): void {
-    if (this.closed) return;
+  close(): Promise<void> {
+    if (this.cleanup) return this.cleanup;
     this.closed = true;
     for (const stream of this.streams) stream.destroy();
     this.streams.clear();
-    this.server.close(() => { void fs.rm(this.directory, { recursive: true, force: true }); });
+    this.cleanup = new Promise<void>(resolve => this.server.close(() => resolve()))
+      .then(() => fs.rm(this.directory, { recursive: true, force: true }));
+    void this.cleanup.catch(() => {});
     this.server.closeAllConnections();
+    return this.cleanup;
   }
 
   private async respond(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -245,6 +254,7 @@ export class AirPlayPlaybackSession extends EventEmitter<{ close: [error?: Error
   private readonly rtspId = Math.floor(Math.random() * 0xffffffff);
   private failure?: Error;
   private localFile?: LocalFileServer;
+  private cleanup: Promise<void> = Promise.resolve();
 
 
   constructor(private host: string, private port: number, private credentials: HAPCredentials) { super(); }
@@ -258,14 +268,14 @@ export class AirPlayPlaybackSession extends EventEmitter<{ close: [error?: Error
     if (this.started || this.closed) throw new Error('Playback session already started or closed');
     this.started = true;
     try {
-      const address = await localMediaAddress(this.host, this.port, options.address);
+      const address = await localMediaAddress(this.host, this.port, options.address, this.cancellation.signal);
       const localFile = await LocalFileServer.open(path, address, error => this.fail(error), this.cancellation.signal);
       this.localFile = localFile;
       this.started = false;
       await this.playUrl(localFile.url, position, options);
     } catch (error) {
       if (!this.closed) this.started = false;
-      this.localFile?.close(); this.localFile = undefined;
+      await (this.localFile?.close() ?? this.cleanup); this.localFile = undefined;
       throw error;
     }
   }
@@ -459,8 +469,8 @@ export class AirPlayPlaybackSession extends EventEmitter<{ close: [error?: Error
   }
 
   /** Stop by closing the dedicated connection; idempotent. */
-  close(): void {
-    if (this.closed) return;
+  close(): Promise<void> {
+    if (this.closed) return this.cleanup;
     this.closed = true;
     if (this.heartbeat) clearInterval(this.heartbeat);
     this.heartbeat = undefined;
@@ -471,12 +481,13 @@ export class AirPlayPlaybackSession extends EventEmitter<{ close: [error?: Error
     this.startupWaiter?.reject(reason);
     for (const waiter of this.infoWaiters.values()) waiter.reject(reason);
     this.infoWaiters.clear();
-    this.localFile?.close(); this.localFile = undefined;
+    this.cleanup = this.localFile?.close() ?? this.cleanup; this.localFile = undefined;
     this.socket?.destroy(); this.events?.destroy();
     this.socket = undefined; this.events = undefined;
     this.cancelTimingBind?.(); this.cancelTimingBind = undefined;
     this.timing?.close(); this.timing = undefined;
     this.emit('close', this.failure);
+    return this.cleanup;
   }
 
   private fail(error: Error): void { this.failure ??= error; this.close(); }

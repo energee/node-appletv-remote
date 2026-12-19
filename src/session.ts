@@ -276,7 +276,7 @@ export class DeviceSession extends EventEmitter {
       if (event === 'nowPlaying' && args[0] instanceof NowPlayingInfo) provider.snapshot = args[0];
       // Coalesce setup state, then publish it only after this transport is authenticated and ready.
       if (!provider.ready) provider.pendingState[event] = args[0];
-      else if (this.authority(operation)?.protocol === protocol) this.publish(event, args[0]);
+      else if (this.authority(operation, event === 'keyboard' || event === 'textInput')?.protocol === protocol) this.publish(event, args[0]);
     });
     for (const event of ['message', 'companionEvent', 'featureAvailability']) listen(event, (...args) => {
       if (current()) this.emit(event, ...args);
@@ -292,8 +292,8 @@ export class DeviceSession extends EventEmitter {
     this.emit(event, value);
   }
 
-  private authority(operation: SessionOperation): Provider | undefined {
-    if (this.streaming.owns(operation)) return undefined;
+  private authority(operation: SessionOperation, ignoreStreamOwnership = false): Provider | undefined {
+    if (!ignoreStreamOwnership && this.streaming.owns(operation)) return undefined;
     for (const protocol of this.candidates(operation)) {
       const provider = this.providers.get(protocol);
       // State ownership is independent of whether an action is currently enabled (e.g. a read-only volume source).

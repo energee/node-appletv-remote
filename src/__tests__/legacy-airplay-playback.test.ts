@@ -182,6 +182,7 @@ describe('LegacyAirPlayPlaybackSession', () => {
       const response = await fetch(url, { headers: { Range: 'bytes=2-5' } });
       expect(response.status).toBe(206);
       expect(await response.text()).toBe('2345');
+      await Promise.all([playback.stop(), playback.stop()]);
       await playback.stop();
       await receiver.drained();
       expect(receiver.requests.filter(request => request.line === 'POST /stop HTTP/1.1')).toHaveLength(1);

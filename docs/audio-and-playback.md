@@ -61,7 +61,7 @@ until dispatch because the standalone sender may still be setting up; a rejected
 command never falls back to Companion/MRP. URL playback does not expose volume.
 
 Play, pause/resume, toggle, next/previous, skipping, seeking, shuffle/repeat, relative
-volume, queue and artwork operations are unavailable for owned streams and reject
+volume, output routing, queue and artwork operations are unavailable for owned streams and reject
 without dispatch to an unrelated app. Do not use `getState` (raw MRP state) for a
 stream: `getNowPlaying` and `nowPlaying` return its normalized sender snapshot.
 PCM metadata/duration come from stream options; Buffer sources additionally provide

@@ -14,6 +14,7 @@ const OWNED_OPERATIONS: Partial<Record<SessionOperation, true>> = {
   skipForward: true, skipBackward: true, volumeUp: true, volumeDown: true, setVolume: true,
   setPosition: true, setShuffle: true, setRepeat: true, getNowPlaying: true, getState: true,
   requestPlaybackQueue: true, requestArtwork: true,
+  addOutputDevices: true, removeOutputDevices: true, setOutputDevices: true,
 };
 
 export interface SessionPlaybackOptions extends AirPlayPlaybackOptions {
@@ -109,6 +110,10 @@ export class SessionStreaming extends EventEmitter {
     let resolve!: () => void, reject!: (error: unknown) => void;
     const completion = new Promise<void>((yes, no) => { resolve = yes; reject = no; });
     void completion.catch(() => {});
+    let finishSetup!: () => void;
+    const setupFinished = new Promise<void>(yes => { finishSetup = yes; });
+    let closed = false;
+    let failure: unknown;
     const handle: SessionPlayback = {
       protocol: 'airplay', mode, completion,
       stop: async () => {
@@ -131,28 +136,37 @@ export class SessionStreaming extends EventEmitter {
     };
     const owner = this.reserve(handle, () => provider.close());
     const finish = (error?: Error) => {
+      closed = true;
+      failure ??= error;
       signal?.removeEventListener('abort', abort);
       provider.removeListener('close', finish);
       if (provider instanceof AirPlayPlaybackSession) provider.removeListener('end', end);
-      this.release(owner);
-      if (error) reject(error); else resolve();
+      void setupFinished.then(async () => {
+        try { await provider.close(); } catch (error) { failure ??= error; }
+        this.release(owner);
+        if (failure !== undefined) reject(failure); else resolve();
+      });
     };
-    const abort = () => { provider.close(); };
+    const abort = () => { failure ??= signal!.reason; provider.close(); };
     const end = () => { provider.close(); };
     provider.once('close', finish);
     if (provider instanceof AirPlayPlaybackSession) provider.once('end', end);
     signal?.addEventListener('abort', abort, { once: true });
     this.emit('ownership', handle);
     try {
-      if (signal?.aborted) { provider.close(); signal.throwIfAborted(); }
+      signal?.throwIfAborted();
+      if (closed) throw new Error('Playback canceled during setup');
       await start(provider);
       signal?.throwIfAborted();
-      if (this.owned !== owner) throw new Error('Playback canceled during setup');
+      if (closed) throw new Error('Playback canceled during setup');
       return handle;
     } catch (error) {
-      reject(error);
+      failure ??= error;
       provider.close();
       throw error;
+    } finally {
+      finishSetup();
+      if (closed) await completion.catch(() => {});
     }
   }
 

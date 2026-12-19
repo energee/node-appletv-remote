@@ -44,6 +44,8 @@ export class LegacyAirPlayPlaybackSession extends EventEmitter<{ close: [error?:
   private readonly sessionId = randomUUID();
   private readonly fileAbort = new AbortController();
   private localFile?: LocalFileServer;
+  private cleanup: Promise<void> = Promise.resolve();
+  private stopping?: Promise<void>;
 
   constructor(private readonly host: string, private readonly port: number, private readonly credentials?: LegacyAirPlayCredentials) {
     super();
@@ -61,21 +63,25 @@ export class LegacyAirPlayPlaybackSession extends EventEmitter<{ close: [error?:
     startFraction(position, options.duration);
     this.starting = true;
     try {
-      const address = await localMediaAddress(this.host, this.port, options.address);
+      const address = await localMediaAddress(this.host, this.port, options.address, this.fileAbort.signal);
       this.localFile = await LocalFileServer.open(path, address, error => this.fail(error), this.fileAbort.signal);
       this.starting = false;
       await this.playUrl(this.localFile.url, position, options);
     } catch (error) {
       this.fail(error instanceof Error ? error : new Error('Local playback failed'));
+      await this.close();
       throw error;
     } finally { this.starting = false; }
   }
 
   /** Request legacy HTTP stop, then close both sockets; never retries on another protocol. */
-  async stop(): Promise<void> {
-    try {
-      if (this.started && !this.closed) await this.request('POST', '/stop');
-    } finally { this.close(); }
+  stop(): Promise<void> {
+    this.stopping ??= (async () => {
+      try {
+        if (this.started && !this.closed) await this.request('POST', '/stop');
+      } finally { await this.close(); }
+    })();
+    return this.stopping;
   }
 
   /** Queue one URL; seconds convert to a relative start only with known duration. HTTP acceptance is not startup. */
@@ -106,13 +112,13 @@ export class LegacyAirPlayPlaybackSession extends EventEmitter<{ close: [error?:
   }
 
   /** Release local resources and reject waiters; no receiver /stop command is sent. */
-  close(): void {
-    if (this.closed) return;
+  close(): Promise<void> {
+    if (this.closed) return this.cleanup;
     this.closed = true;
     const failure = this.failure;
     this.failure ??= new Error('Legacy AirPlay playback session closed');
     this.fileAbort.abort(this.failure);
-    this.localFile?.close();
+    this.cleanup = this.localFile?.close() ?? this.cleanup;
     this.localFile = undefined;
     if (this.pending) {
       clearTimeout(this.pending.timer);
@@ -129,6 +135,7 @@ export class LegacyAirPlayPlaybackSession extends EventEmitter<{ close: [error?:
     this.controlBuffer = Buffer.alloc(0);
     this.reverseBuffer = Buffer.alloc(0);
     this.emit('close', failure);
+    return this.cleanup;
   }
 
   private async ensureConnected(): Promise<void> {
