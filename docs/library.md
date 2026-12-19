@@ -250,7 +250,6 @@ No state is inferred from acceptance, no failed action is retried automatically,
 the full media/volume/power matrices remain open.
 
 
-
 ## Media results, state and runtime availability
 
 `play`, `pause`, `stop`, `next`, `previous`, seek, shuffle, repeat and skip commands
