@@ -165,6 +165,29 @@ it('does not mistake unavailable Companion for an empty field', async () => {
   expect(records()).toMatchObject([{ type: 'error', data: { code: 'transport_error' } }]);
 });
 
+it('reports control-center acknowledgement without claiming visible success', async () => {
+  input.companion = true;
+  vi.spyOn(AppleTV.prototype, 'pageDown').mockResolvedValue(undefined);
+  await main(['--json', 'control-center']);
+  expect(records()).toMatchObject([{ type: 'result', data: { acknowledged: true } }]);
+  expect(records()[0].data).not.toHaveProperty('opened');
+});
+
+it('requires Companion for control-center without falling back to MRP buttons', async () => {
+  await main(['--json', 'control-center']);
+  expect(records()).toMatchObject([{ type: 'error', data: { code: 'credentials_unavailable' } }]);
+  expect(AppleTV.prototype.connect).not.toHaveBeenCalled();
+});
+
+it('reports a rejected control-center request safely and closes', async () => {
+  input.companion = true;
+  vi.spyOn(AppleTV.prototype, 'pageDown').mockRejectedValue(Object.assign(new Error('private payload'), { errorCode: 7 }));
+  await main(['--json', 'control-center']);
+  expect(records()).toMatchObject([{ type: 'error', data: { code: 'protocol_error', protocolCode: 7 } }]);
+  expect(lines.join('')).not.toContain('private payload');
+  expect(AppleTV.prototype.close).toHaveBeenCalledOnce();
+});
+
 it('drains the terminal result before completing under backpressure', async () => {
   vi.mocked(scan).mockResolvedValue([]);
   let flush: WriteCallback | undefined;

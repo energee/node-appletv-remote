@@ -155,6 +155,17 @@ describe('CLI operations', () => {
     await expect(run(['text', 'get'])).rejects.toThrow(/^Operation failed$/);
     expect(AppleTV.prototype.close).toHaveBeenCalledOnce();
   });
+  it('dispatches control-center through the existing Companion PageDown action', async () => {
+    vi.spyOn(AppleTV.prototype, 'pageDown').mockResolvedValue(undefined);
+    vi.spyOn(AppleTV.prototype, 'sendKeyCommand');
+    await run(['control-center']);
+    expect(AppleTV.prototype.pageDown).toHaveBeenCalledWith();
+    expect(AppleTV.prototype.sendKeyCommand).not.toHaveBeenCalled();
+    expect(AppleTV.prototype.connect).not.toHaveBeenCalled();
+    await run(['command', 'page_down']);
+    expect(AppleTV.prototype.pageDown).toHaveBeenCalledTimes(2);
+    expect(AppleTV.prototype.close).toHaveBeenCalledTimes(2);
+  });
   it('shows help without a connection', async () => {
     await run(['--help']);
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining('seek'));

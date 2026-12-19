@@ -688,6 +688,7 @@ function help(): void {
   atv account list [device]
   atv account switch <account-id> [device]
   atv power [device]                   Print on, off, or unknown
+  atv control-center [device]          Experimental Companion PageDown shortcut
   atv click [action] [device]          Companion touch click; action as for command
   atv swipe <x1> <y1> <x2> <y2> <ms> [device]
                                        Companion swipe; integer coordinates 0..1000, 1..60000 ms
@@ -1151,6 +1152,11 @@ export async function main(argv: string[], jsonInternal = false, context?: JsonO
       const result = await cmdCommand(rest[0], action, rest[1], jsonInternal, context);
       return jsonInternal ? result : undefined;
     }
+    case 'control-center':
+      argumentsFor(args, 0, 'control-center [device]');
+      device = args[0]; acknowledged = true; selectedOperation = 'pageDown';
+      operation = (atv) => atv.execute('pageDown');
+      break;
     case 'click': {
       const { action, rest } = splitAction(args, 0);
       argumentsFor(rest, 0, 'click [action] [device]');
