@@ -56,6 +56,8 @@ export interface SessionOptions {
   /** An override is strict: no alternative provider is selected if this provider is unavailable. */
   preferences?: Partial<Record<SessionOperation, ControlProtocol>>;
   settleMs?: number;
+  /** Default true; disable endpoint-bearing AirPlay progress output for private reports. */
+  logProgress?: boolean;
   /** Per-MRP-carrier options; a defined top-level settleMs overrides these values. */
   protocolOptions?: Partial<Record<'airplay' | 'mrp', { settleMs?: number }>>;
 }
@@ -84,6 +86,17 @@ const operationFeatures: Partial<Record<SessionOperation, Feature>> = {
 export function supportsSessionOperation(protocol: ControlProtocol, operation: SessionOperation): boolean {
   return implementations[protocol].includes(operation);
 }
+/** Endpoint eligibility is implementation policy, not proof of reachability or receiver capability. */
+export function isSessionEndpointEligible(device: DiscoveredDeviceInfo, protocol: ControlProtocol): boolean {
+  const compatibleDevice: DiscoveredDeviceInfo & { services?: Partial<Record<ControlProtocol, { enabled: boolean | 'unknown' }>> } = device;
+  if (compatibleDevice.services?.[protocol]?.enabled === false) return false;
+  switch (protocol) {
+    case 'airplay': return !!device.port && !/^AppleTV[1-3],/.test(device.model);
+    case 'mrp': return !!device.mrpPort && device.mrpEnabled !== false;
+    case 'companion': return !!device.companionPort;
+    case 'dmap': return !!device.dmapPort;
+  }
+}
 const STATE_OPERATIONS: Record<string, SessionOperation> = {
   nowPlaying: 'getNowPlaying', volume: 'setVolume', outputDevices: 'requestPlaybackQueue',
   powerState: 'fetchPowerState', textFocusState: 'fetchTextFocusState', keyboard: 'getState', textInput: 'getState',
@@ -107,6 +120,7 @@ export class DeviceSession extends EventEmitter {
   private readonly credentials: SessionCredentials;
   private readonly requirements: Partial<Record<ControlProtocol, { required?: boolean }>>;
   private readonly settleMs?: number;
+  private readonly logProgress?: boolean;
   private readonly protocolOptions: Partial<Record<'airplay' | 'mrp', { settleMs?: number }>>;
   private closePromise?: Promise<void>;
   private lastPrimitiveState: Record<string, unknown> = {};
@@ -117,15 +131,16 @@ export class DeviceSession extends EventEmitter {
     this.preferences = { ...options.preferences };
     this.requirements = options.transports ?? {};
     this.settleMs = options.settleMs;
+    this.logProgress = options.logProgress;
     this.protocolOptions = { airplay: { ...options.protocolOptions?.airplay }, mrp: { ...options.protocolOptions?.mrp } };
     const explicit = options.transports !== undefined;
     const protocols: ControlProtocol[] = ['airplay', 'mrp', 'companion', 'dmap'];
     this.configured = protocols.filter(protocol => explicit ? Object.hasOwn(options.transports!, protocol) :
-      this.credentials[protocol] !== undefined && this.endpointEligible(protocol));
+      this.credentials[protocol] !== undefined && isSessionEndpointEligible(this.device, protocol));
     if (!this.configured.length) throw new Error('No usable configured control transport');
     for (const protocol of this.configured) {
       if (this.credentials[protocol] === undefined) throw new Error(`Missing ${protocol} credentials`);
-      if (!this.endpointEligible(protocol)) throw new Error(`No eligible ${protocol} endpoint`);
+      if (!isSessionEndpointEligible(this.device, protocol)) throw new Error(`No eligible ${protocol} endpoint`);
     }
     for (const [operation, protocol] of Object.entries(this.preferences)) {
       if (!protocols.includes(protocol!) || !implementations[protocol!]?.includes(operation as SessionOperation)) {
@@ -142,15 +157,6 @@ export class DeviceSession extends EventEmitter {
       }
       this.configured = this.configured.filter(protocol => selected.has(protocol));
       if (!this.configured.length) throw new Error('At least one operation is required');
-    }
-  }
-
-  private endpointEligible(protocol: ControlProtocol): boolean {
-    switch (protocol) {
-      case 'airplay': return !!this.device.port && !/^AppleTV[1-3],/.test(this.device.model);
-      case 'mrp': return !!this.device.mrpPort && this.device.mrpEnabled !== false;
-      case 'companion': return !!this.device.companionPort;
-      case 'dmap': return !!this.device.dmapPort;
     }
   }
 
@@ -181,6 +187,7 @@ export class DeviceSession extends EventEmitter {
           else if (protocol === 'companion') await client.connectCompanion(this.credentials.companion!);
           else await client.connect(new Credentials(this.credentials[protocol] as HAPCredentials), {
             settleMs: this.settleMs ?? this.protocolOptions[protocol as 'airplay' | 'mrp']?.settleMs,
+            logProgress: this.logProgress,
           });
           if (generation !== this.generation || this.providers.get(protocol) !== provider) throw new Error('Session closed during setup');
           provider.ready = true;

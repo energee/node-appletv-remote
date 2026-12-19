@@ -153,6 +153,8 @@ export class AirPlayConnection extends MRPConnection {
     credentials: HAPCredentials,
     /** Pause after the MRP handshake before resolving connect(); see ConnectOptions.settleMs. */
     settleMs = 0,
+    /** Disable progress logging for privacy-preserving callers such as diagnostics. */
+    private readonly logProgress = true,
   ) {
     super(credentials, settleMs);
   }
@@ -221,7 +223,7 @@ export class AirPlayConnection extends MRPConnection {
 
   /** Write a progress line to stderr. */
   protected log(msg: string): void {
-    console.error(`[AirPlay] ${msg}`);
+    if (this.logProgress) console.error(`[AirPlay] ${msg}`);
   }
 
   // --- Pair-verify directly on the RTSP socket ---

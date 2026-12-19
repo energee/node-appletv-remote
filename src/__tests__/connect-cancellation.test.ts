@@ -5,6 +5,17 @@ import { AirPlayConnection } from '../connection.js';
 import { CompanionConnection } from '../companion/connection.js';
 const credentials = { clientId: 'test', serverId: 'server', clientLTSK: Buffer.alloc(32), clientLTPK: Buffer.alloc(32), serverLTPK: Buffer.alloc(32) };
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
+it('omits AirPlay endpoint-bearing progress even when private connection setup fails', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.spyOn(Socket.prototype, 'connect').mockImplementation(function (this: Socket) {
+    queueMicrotask(() => this.emit('error', new Error('private endpoint unavailable')));
+    return this;
+  });
+  const connection = new AirPlayConnection('private-host', 7000, credentials, 0, false);
+  await expect(connection.connect()).rejects.toThrow('private endpoint unavailable');
+  expect(log).not.toHaveBeenCalled();
+  connection.close();
+});
 it.each([['AirPlay', AirPlayConnection], ['Companion', CompanionConnection]] as const)('%s rejects overlapping TCP setup and cancels pending connect promptly', async (_name, Connection) => {
   vi.useFakeTimers();
   const sockets: Socket[] = [];

@@ -63,6 +63,8 @@ export interface ConnectOptions {
    * Raise it (e.g. 500) if a command sent right after connecting is ignored.
    */
   settleMs?: number;
+  /** Default true; false suppresses AirPlay progress lines containing local endpoints. */
+  logProgress?: boolean;
 }
 
 /**
@@ -356,7 +358,7 @@ export class AppleTV extends EventEmitter {
     this.resetRuntimeState();
     if (!this.port && !(this.mrpPort && this.mrpEnabled !== false)) throw new Error('No MRP transport available; use connectCompanion');
     const connection = this.connection = this.port
-      ? new AirPlayConnection(this.address, this.port, credentials, options.settleMs)
+      ? new AirPlayConnection(this.address, this.port, credentials, options.settleMs, options.logProgress)
       : new LegacyMRPConnection(this.mrpAddress, this.mrpPort!, credentials, options.settleMs);
     this.airPlayErrorSource = connection;
     connection.on('close', () => {

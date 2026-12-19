@@ -106,6 +106,9 @@ replace `deviceId`, advertised aliases, grouping or `airplayPsi`: keep using
 the latter for discovery-based routing. MACs, output IDs and aliases can identify
 a household or device across sessions; redact them before sharing snapshots.
 No connection or pairing occurs when reading discovery information.
+AirPlay connection progress normally includes endpoints. Pass `logProgress: false`
+to `AppleTV.connect(credentials, options)` or in `DeviceSession` options when building
+privacy-preserving reports; this does not suppress connection errors or change setup.
 
 ## Optional storage
 

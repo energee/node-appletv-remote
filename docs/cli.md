@@ -78,6 +78,54 @@ include service-policy discovery; these accurately report policy as `unknown`.
 Info output intentionally includes local endpoints and device identifiers. Remove
 these before sharing it publicly; use redacted diagnostics for issue reports.
 
+## Read-only diagnostics
+
+```bash
+atv diagnostics                              # discovery + local checks only
+atv diagnostics "Living Room" --operation play # explain provider configuration, never play
+atv diagnostics "Living Room" --connect       # explicit consent for connection handshakes
+atv --json diagnostics "Living Room" --connect --operation setVolume > atv-diagnostics.jsonl
+```
+
+Diagnostics reports Node/library versions, scan outcomes, observed services, configured
+endpoint overrides, per-protocol configured/missing credentials, and optional ffmpeg
+availability. `ffmpeg -version` is a bounded local check, not a decode or network request.
+It reads the versioned credential store without saving, migrating legacy files or pairing.
+A successfully loaded empty store still reports missing credentials. Service discovery,
+stored configuration and live connection results remain distinct.
+
+Without `--connect`, no receiver connections occur. With it, diagnostics uses existing
+protocol-specific credentials for ordinary authenticated connection setup/subscriptions
+and closes all owned sessions afterward. It does **not** pair, change power or volume,
+dispatch the requested operation, send playback controls, stream media, capture traffic
+or upload anything. Setup checks have a ten-second limit after discovery. RAOP streaming
+setup is not a read-only check and is explicitly marked `not-supported`. No discovered,
+unambiguous endpoint means no connection check; cached hints alone are not treated as
+current discovery evidence. `--operation` accepts library session operation names such
+as `getNowPlaying`, `setVolume` and `launchApp`, not CLI aliases.
+
+Reports separate **observations** from **hypotheses and next steps**. An authentication
+failure does not prove credentials expired: they could be revoked, configured for
+another receiver, or fail receiver identity verification. A timeout does not prove sleep.
+Provider candidates are eligible configured implementations, not confirmed device support.
+Live availability uses session evidence; selected-provider evidence is reported only
+when the installed feature-snapshot implementation exposes it. Otherwise it is
+`unobserved`/`null`, never an invented selection. Optional service-policy evidence is
+used when available; missing policy remains `unknown`.
+
+Both human output and shareable JSON are redacted by construction: no names, network
+addresses, MACs, output IDs, credential identifiers/tokens, URLs, media or keyboard
+content are included, even on error paths. Private exception text and stacks are
+replaced with fixed failure categories; AirPlay endpoint-bearing progress is disabled.
+There is no unredacted mode. Runtime versions, protocol names, booleans and operation
+names remain so the report is actionable. Unlike `info`, diagnostics omits the selected
+device ID from the JSON envelope.
+
+For an issue report, attach `atv-diagnostics.jsonl` from the example above and describe
+the operation and expected behavior separately. Review even redacted output before
+sharing. Do not attach the credential file, raw TXT, `messages`, `keyboard` or
+`companion-test` output. Reports are generated locally and never submitted automatically.
+
 ## JSON Lines mode
 
 Prefix a supported command with `--json` to receive only UTF-8 JSON Lines on stdout. Diagnostics remain on stderr. Every line is one object with `version: 1`, `type` (`result`, `event`, or `error`), `command`, ISO-8601 `timestamp`, optional selected `deviceId`, and a typed `data` object:
