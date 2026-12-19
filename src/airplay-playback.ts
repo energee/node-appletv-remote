@@ -194,6 +194,16 @@ function cmTime(time: unknown): number | undefined {
   return value / timescale;
 }
 
+interface MediaTime { value: number; timescale: number; flags: number; epoch: number }
+
+function mediaTime(seconds: number): MediaTime {
+  const value = Math.round(seconds * 1000);
+  if (!Number.isFinite(seconds) || seconds < 0 || !Number.isSafeInteger(value)) {
+    throw new Error('Position must be non-negative seconds representable in milliseconds');
+  }
+  return { value, timescale: 1000, flags: 1, epoch: 0 };
+}
+
 /** One URL playback session. Keep it open while playing; close stops playback and frees all resources. */
 export class AirPlayPlaybackSession {
   private socket?: Socket;
@@ -219,6 +229,9 @@ export class AirPlayPlaybackSession {
   private playbackStarted = false;
   private startupWaiter?: { resolve: () => void; reject: (error: Error) => void };
   private messageId = 0;
+  private itemId?: string;
+  private seekId = 0;
+  private seeking = false;
   /** playbackInfo requests awaiting their event-channel response, by messageID; close() rejects them. */
   private infoWaiters = new Map<number, { resolve: (info: Record<string, unknown>) => void; reject: (error: Error) => void }>();
   private readonly dacp = randomBytes(8).toString('hex');
@@ -260,7 +273,7 @@ export class AirPlayPlaybackSession {
     let parsed: URL;
     try { parsed = new URL(url); } catch { throw new Error('Invalid media URL'); }
     if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('Media URL must use HTTP or HTTPS');
-    if (!Number.isFinite(position) || position < 0) throw new Error('Position must be non-negative seconds');
+    const start = position === 0 ? {} : { 'Start-Position': mediaTime(position) };
     if (this.started || this.closed) throw new Error('Playback session already started or closed');
     this.started = true;
     try {
@@ -326,11 +339,11 @@ export class AirPlayPlaybackSession {
       const streamId = stream?.streams?.[0]?.streamID;
       if (typeof streamId !== 'number' && typeof streamId !== 'string') throw new Error('SETUP missing remote-control streamID');
       this.streamId = String(streamId);
-      // tvOS reads the start as a CMTime under Start-Position; Start-Position-Seconds is ignored.
-      const start = position ? { 'Start-Position': { value: Math.round(position * 1000), timescale: 1000, flags: 1, epoch: 0 } } : {};
-      await this.command({ type: 'insertPlayQueueItem', item: { uuid: randomUUID().toUpperCase(), mediaType: 'file', 'Content-Location': parsed.href, ...start } });
+      const uuid = randomUUID().toUpperCase();
+      await this.command({ type: 'insertPlayQueueItem', item: { uuid, mediaType: 'file', 'Content-Location': parsed.href, ...start } });
       await this.command({ type: 'setProperty', property: 'actionAtItemEnd', value: 1 });
       await this.command({ type: 'setRate', rate: new PlistReal(1) });
+      this.itemId = uuid;
       this.heartbeat = setInterval(() => {
         if (!this.pending) void this.request('POST', '/feedback', 'RTSP/1.0').catch(error => this.fail(error));
       }, 2000);
@@ -354,6 +367,36 @@ export class AirPlayPlaybackSession {
 
   /** Last receiver playbackState pushed (loading/playing/paused/stopped), finer than getStatus().state; no round trip. */
   get state(): string | undefined { return this.pushedState; }
+
+  /**
+   * Experimental absolute seek in seconds. Resolves on command acceptance, not a confirmed
+   * position change. Check getStatus() separately. Tested with HLS on AppleTV6,2 (tvOS 26.6.1).
+   */
+  async requestSeek(position: number): Promise<void> {
+    const time = mediaTime(position);
+    if (this.failure) throw this.failure;
+    if (this.closed || !this.itemId) throw new Error('No active playback item');
+    // playbackInfo replies can arrive out of order, even though individual writes are serialized.
+    if (this.seeking) throw new Error('Playback seek already in progress');
+    this.seeking = true;
+    try {
+      const { state, rate } = await this.getStatus();
+      if (state === 'idle' || this.pushedState === 'stopped') throw new Error('Playback item is not ready to seek');
+      await this.sendSeek(this.itemId, time, state === 'playing' ? rate : undefined);
+    } finally {
+      this.seeking = false;
+    }
+  }
+
+  private async sendSeek(uuid: string, time: MediaTime, rate?: number): Promise<void> {
+    try {
+      await this.command({ type: 'seek', time, item: { uuid }, SeekID: ++this.seekId });
+      // Some receivers stay in loading without the current rate. Never resume a paused item.
+      if (rate !== undefined && rate > 0 && this.pushedState !== 'paused' && this.pushedState !== 'stopped') {
+        await this.command({ type: 'setRate', rate: new PlistReal(rate) });
+      }
+    } catch (error) { this.fail(error as Error); throw error; }
+  }
 
   /** Ask the receiver for playbackInfo over /command; rejects protocol/media errors and closes the failed session. */
   async getStatus(): Promise<AirPlayPlaybackStatus> {

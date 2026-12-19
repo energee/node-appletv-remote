@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- Experimental `AirPlayPlaybackSession.requestSeek(seconds)` targets the queued item.
+  Forward seeks during HLS playback and backward seeks while paused were verified on
+  Apple TV 4K (AppleTV6,2) running tvOS 26.6.1. Check `getStatus()` to confirm the jump (#44).
+
 ### Fixed
 
 - Companion pair-setup works on tvOS 27. The Apple TV now answers M1 with an empty `0x01` frame

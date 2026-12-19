@@ -360,6 +360,65 @@ describe('AirPlay URL playback', () => {
       await Promise.all([first, second]);
     } finally { playback.close(); await fake.close(); }
   });
+  it('addresses successive seeks to the original queue item and restores its playing rate', async () => {
+    const fake = await receiver({ info: { playbackState: 'playing', rate: 1.5 } });
+    const playback = new Playback('127.0.0.1', fake.port, fake.credentials);
+    try {
+      await playback.playUrl('https://example.org/movie.m3u8');
+      const { uuid } = fake.commands[0].item as { uuid: string };
+      expect(uuid).toMatch(/^[A-F0-9-]{36}$/);
+      await playback.requestSeek(12.345);
+      await playback.requestSeek(0);
+      expect(fake.commands.slice(3)).toEqual([12345, 0].flatMap((value, index) => [
+        expect.objectContaining({ type: 'playbackInfo' }),
+        { type: 'seek', item: { uuid }, SeekID: index + 1, time: { value, timescale: 1000, flags: 1, epoch: 0 } },
+        { type: 'setRate', rate: 1.5 },
+      ]));
+    } finally { playback.close(); await fake.close(); }
+  });
+
+  it('rejects overlapping seeks before a second status reply can reorder the targets', async () => {
+    const fake = await receiver({ holdStatus: true });
+    const playback = new Playback('127.0.0.1', fake.port, fake.credentials);
+    try {
+      await playback.playUrl('https://example.org/movie.m3u8');
+      const first = playback.requestSeek(12);
+      await expect(playback.requestSeek(20)).rejects.toThrow(/already in progress/);
+      await vi.waitFor(() => expect(fake.commands.at(-1)?.type).toBe('playbackInfo'));
+      fake.push({ kind: 'response', messageID: fake.commands.at(-1)!.messageID, info: { playbackState: 'paused' } });
+      await first;
+      expect(fake.commands.slice(3).map(c => c.type)).toEqual(['playbackInfo', 'seek']);
+      expect(fake.commands.at(-1)?.time).toMatchObject({ value: 12000 });
+    } finally { playback.close(); await fake.close(); }
+  });
+
+  it('does not resume paused media or send invalid or out-of-session seeks', async () => {
+    const fake = await receiver({ info: { playbackState: 'paused', rate: 0 } });
+    const playback = new Playback('127.0.0.1', fake.port, fake.credentials);
+    try {
+      await expect(playback.requestSeek(1)).rejects.toThrow(/active playback/);
+      await playback.playUrl('https://example.org/movie.m3u8');
+      for (const invalid of [-1, NaN, Infinity, Number.MAX_VALUE]) {
+        await expect(playback.requestSeek(invalid)).rejects.toThrow(/Position/);
+      }
+      await playback.requestSeek(5);
+      playback.close();
+      await expect(playback.requestSeek(2)).rejects.toThrow(/active playback/);
+      expect(fake.commands.slice(3).map(c => c.type)).toEqual(['playbackInfo', 'seek']);
+    } finally { playback.close(); await fake.close(); }
+  });
+
+  it('leaves a buffering item queued without issuing a seek', async () => {
+    const fake = await receiver({ info: { readyToPlay: false } });
+    const playback = new Playback('127.0.0.1', fake.port, fake.credentials);
+    try {
+      await playback.playUrl('https://example.org/movie.m3u8');
+      await expect(playback.requestSeek(7)).rejects.toThrow(/not ready/);
+      expect((await playback.getStatus()).state).toBe('idle');
+      expect(fake.commands.some(c => c.type === 'seek')).toBe(false);
+    } finally { playback.close(); await fake.close(); }
+  });
+
   // A start position is sent as the item Start-Position CMTime; 0 omits it.
   it.each([[12.5, { value: 12500, timescale: 1000, flags: 1, epoch: 0 }], [0, undefined]])('sends start position %s as Start-Position', async (position, expected) => {
     const fake = await receiver(); const playback = new Playback('127.0.0.1', fake.port, fake.credentials);
