@@ -239,15 +239,17 @@ invalidates its observed state.
 An independently encrypted TCP peer with injected session keys exercised HID
 press/release, error propagation, float64 volume, no optimistic state changes and
 malformed-status invalidation. That fixture does not prove pairing or physical effects.
-On AppleTV6,2 / recorded tvOS 26.6, the initial press/release implementation observed
-sleep but a later wake remained Off. The maintainer-approved release-only correction
-follows [pyatv's power implementation](https://github.com/postlund/pyatv/blob/master/pyatv/protocols/companion/__init__.py).
-Compiled public Companion-only wake then changed Off to On in 880 ms; repeated wake
-stayed On. Release-only suspend was acknowledged in 7 ms, but no Off event arrived
-within five seconds and the subsequent fetch returned On. The operator also reported
-On at follow-up. The sequence stopped before repeated sleep and post-sleep key dispatch.
-No state is inferred from acceptance, no failed action is retried automatically, and
-the full media/volume/power matrices remain open.
+
+On AppleTV6,2 running tvOS 26.6.1, two [Companion-only sleep/wake cycles](https://github.com/energee/node-appletv-remote/issues/84)
+worked without MRP. `TVSystemStatus` reported Off 124 ms and 100 ms after `suspend()`,
+and On 906 ms and 905 ms after `wake()`. The operator confirmed the front light
+and picture matched all four transitions. Fresh `fetchPowerState()` readings
+after 5.5 seconds agreed. Repeated wake left the device On, Home worked after wake,
+and repeated sleep on a fresh Companion connection left the device Off.
+
+On the same model running tvOS 26.6, an earlier release-only sleep request was
+acknowledged but the device remained awake. The cause is unknown. Check the
+reported state separately; the library does not automatically retry power commands.
 
 ### Companion-only navigation and playback
 
