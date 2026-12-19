@@ -211,6 +211,11 @@ export class LegacyAirPlayPlaybackSession {
         if (!event) return;
         this.reverseBuffer = this.reverseBuffer.subarray(event.totalSize);
         if (!/^POST \/event HTTP\/1\.1$/.test(event.startLine)) throw new Error('Invalid legacy AirPlay reverse event');
+        // Legacy video receivers also use the nil UUID for unscoped events.
+        const session = event.headers['x-apple-session-id']?.toLowerCase();
+        if (session !== undefined && session !== '00000000-0000-0000-0000-000000000000' && session !== this.sessionId) {
+          throw new Error('Unexpected legacy AirPlay reverse event session');
+        }
         const notice = parseLegacyPlist(event.body);
         if (notice.category !== 'video' || !Number.isInteger(notice.sessionID)
           || typeof notice.state !== 'string' || !Object.hasOwn(VIDEO_STATES, notice.state)) {

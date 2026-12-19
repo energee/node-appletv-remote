@@ -12,11 +12,11 @@ const plist = (content: string) => Buffer.from(`${XML_PREFIX}<plist version="1.0
 const STATUS = plist('<key>duration</key><real>20</real><key>position</key><real>5</real><key>rate</key><real>1</real><key>readyToPlay</key><true/>');
 const UPGRADE = Buffer.from('HTTP/1.1 101 Switching Protocols\r\nUpgrade: PTTH/1.0\r\nContent-Length: 0\r\n\r\n');
 const MEDIA_URL = 'https://example.test/video.mp4';
-function event(state: string): Buffer {
-  return eventBody(plist(`<key>category</key><string>video</string><key>sessionID</key><integer>13</integer><key>state</key><string>${state}</string>`));
+function event(state: string, session?: string): Buffer {
+  return eventBody(plist(`<key>category</key><string>video</string><key>sessionID</key><integer>13</integer><key>state</key><string>${state}</string>`), session);
 }
-function eventBody(body: Buffer): Buffer {
-  return Buffer.concat([Buffer.from(`POST /event HTTP/1.1\r\nX-Apple-Session-ID: 00000000-0000-0000-0000-000000000000\r\nContent-Type: application/x-apple-plist\r\nContent-Length: ${body.length}\r\n\r\n`), body]);
+function eventBody(body: Buffer, session = '00000000-0000-0000-0000-000000000000'): Buffer {
+  return Buffer.concat([Buffer.from(`POST /event HTTP/1.1\r\nX-Apple-Session-ID: ${session}\r\nContent-Type: application/x-apple-plist\r\nContent-Length: ${body.length}\r\n\r\n`), body]);
 }
 interface Request { line: string; headers: Record<string, string>; body: Buffer; socket: Socket; }
 interface PeerOptions {
@@ -125,7 +125,7 @@ class Receiver extends EventEmitter {
       if (this.options.hold === 'reverse') return;
       if (this.options.fragmentedUpgrade) {
         socket.write(UPGRADE.subarray(0, 19));
-        setImmediate(() => socket.write(Buffer.concat([UPGRADE.subarray(19), ...['stopped', 'loading', 'playing', 'paused'].map(event)])));
+        setImmediate(() => socket.write(Buffer.concat([UPGRADE.subarray(19), ...['stopped', 'loading', 'playing', 'paused'].map(state => event(state))])));
       } else socket.write(UPGRADE);
       return;
     }
@@ -187,7 +187,7 @@ describe('LegacyAirPlayPlaybackSession', () => {
     await receiver.waitFor(request => request.line === 'HTTP/1.1 200 OK' && receiver.timeline.filter(event => event === 'ack').length === 4);
     expect(await playback.getStatus()).toEqual({ state: 'playing', duration: 20, position: 5, rate: 1 });
     const acknowledgement = receiver.waitFor(request => request.line === 'HTTP/1.1 200 OK', receiver.requests.length);
-    receiver.reverse!.write(event('stopped'));
+    receiver.reverse!.write(event('stopped', receiver.requests[0].headers['x-apple-session-id'].toUpperCase()));
     await acknowledgement;
     await receiver.drained();
     expect(receiver.timeline.slice(-2)).toEqual(['ack', 'reverse-closed']);
@@ -283,6 +283,7 @@ describe('LegacyAirPlayPlaybackSession', () => {
     ['malformed XML', eventBody(Buffer.from('<plist><dict>'))],
     ['empty notice', eventBody(Buffer.alloc(0))],
     ['unsupported state', event('invalid')],
+    ['different session', event('stopped', '11111111-1111-4111-8111-111111111111')],
     ['oversized frame', Buffer.from('POST /event HTTP/1.1\r\nContent-Length: 1048577\r\n\r\n')],
   ])('rejects a %s reverse event without acknowledging it', async (_name, frame) => {
     const receiver = await peer();
