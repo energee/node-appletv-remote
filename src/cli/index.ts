@@ -766,7 +766,8 @@ interface JsonCommandResult { data: Record<string, unknown>; deviceId?: string }
 interface JsonOperationContext {
   signal: AbortSignal;
   select(id: string): void;
-  register(client: { close(): void | Promise<void> }): void;
+  register(client: DeviceSession): void;
+  registerPlayback?(client: AirPlayPlaybackSession): void;
   event?(data: Record<string, unknown>): void;
 }
 
@@ -1094,6 +1095,7 @@ async function mainJson(argv: string[]): Promise<void> {
       signal: controller.signal,
       select: id => { selectedId = id; },
       register: client => { active = client; },
+      registerPlayback: client => { active = client; },
       event: data => writer.write(jsonRecord('event', command, data, selectedId)),
     };
     const result = await main(argv, true, context);
@@ -1172,7 +1174,7 @@ export async function main(argv: string[], jsonInternal = false, context?: JsonO
         }
         signal.throwIfAborted();
         const session = new AirPlayPlaybackSession(address, port, configured.credentials!);
-        context?.register(session);
+        context?.registerPlayback?.(session);
         return session;
       }, phase => {
         if (jsonInternal) context?.event?.({ phase, accepted: true, observedPlayback: phase === 'playing' });

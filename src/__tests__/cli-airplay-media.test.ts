@@ -23,7 +23,7 @@ describe('AirPlay URL command arguments', () => {
     ['https://example.test', '--position', 'Infinity'], ['https://example.test', '--position', '9007199254740992'],
     ['https://example.test', '--timeout', '0'], ['https://example.test', '--startup-timeout', '2147484'],
     ['https://example.test', '--position', '1', '--position', '2'], ['https://example.test', '--unknown', '1'],
-  ])('rejects invalid arguments without echoing sensitive input: %j', input => {
+  ])('rejects invalid arguments without echoing sensitive input: %j', (...input) => {
     expect(() => mediaArguments(input)).toThrow();
   });
   it('preserves HTTP credentials for the receiver, fractional seconds and whole device names', () => {
