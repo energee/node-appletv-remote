@@ -11,7 +11,7 @@ class FakeChild extends EventEmitter {
   stdout = new PassThrough();
   stderr = new PassThrough();
   killed = false;
-  kill = vi.fn(() => { this.killed = true; this.emit('close', null, true); return true; });
+  kill = vi.fn((_signal?: NodeJS.Signals) => { this.killed = true; this.emit('close', null, true); return true; });
 }
 vi.mock('node:child_process', () => ({ spawn: spawned.spawn }));
 vi.mock('../raop/metadata.js', () => ({ extractRaopMetadata: vi.fn(async (_path, metadata = {}) => ({ metadata })) }));
@@ -128,6 +128,42 @@ describe('openRaopInput', () => {
     expect(child.killed).toBe(true);
   });
 
+  it('does not deliver buffered decoder PCM after cancellation', async () => {
+    const child = prepareChild();
+    const controller = new AbortController();
+    const input = await openRaopInput(tempFile('tone.mp3', Buffer.from('fixture')), controller.signal);
+    child.stdout.write(Buffer.alloc(2 * 65536, 1));
+    const iterator = (input.source as AsyncIterable<Buffer>)[Symbol.asyncIterator]();
+    expect((await iterator.next()).value).toEqual(Buffer.alloc(65536, 1));
+    const reason = new Error('stop buffered audio');
+    controller.abort(reason);
+    await expect(iterator.next()).rejects.toBe(reason);
+    await input.close();
+  });
+
+  it('awaits decoder exit and escalates shutdown when SIGTERM is ignored', async () => {
+    vi.useFakeTimers();
+    try {
+      const child = prepareChild();
+      child.kill.mockImplementation(signal => {
+        child.killed = true;
+        if (signal === 'SIGKILL') child.emit('close', null, signal);
+        return true;
+      });
+      const input = await openRaopInput(tempFile('tone.mp3', Buffer.from('fixture')));
+      let closed = false;
+      const closing = input.close().then(() => { closed = true; });
+      await vi.advanceTimersByTimeAsync(999);
+      expect(closed).toBe(false);
+      expect(child.kill).toHaveBeenCalledExactlyOnceWith('SIGTERM');
+      await vi.advanceTimersByTimeAsync(1);
+      await closing;
+      expect(child.kill).toHaveBeenLastCalledWith('SIGKILL');
+      await input.close();
+      expect(child.kill).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('reports stdout failure before the caller starts consuming and releases the decoder', async () => {
     const child = prepareChild();
     const input = await openRaopInput(tempFile('tone.flac', Buffer.from('fixture')), new AbortController().signal);
@@ -154,6 +190,17 @@ describe('openRaopInput', () => {
     expect(error.message).not.toContain('secret');
     expect(error.message).not.toContain('private');
     expect(error.message.length).toBeLessThan(8300);
+    await input.close();
+  });
+
+  it('bounds multi-byte decoder diagnostics by bytes rather than characters', async () => {
+    const child = prepareChild();
+    const input = await openRaopInput(tempFile('tone.mp3', Buffer.from('fixture')));
+    child.stderr.write('é'.repeat(4096));
+    child.stderr.write('é'.repeat(4096));
+    child.stdout.end(); child.emit('close', 1, false);
+    const error = await input.failure;
+    expect(Buffer.byteLength(error.message)).toBeLessThan(8300);
     await input.close();
   });
 
