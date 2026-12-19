@@ -208,8 +208,11 @@ actions follow supported HID/buttons; media commands, wake/suspend and `home_hol
 modifiers before connection. DMAP does not support hold/double-tap. Companion acceptance is
 not confirmation of UI, media, volume, or power state.
 Explicit skip seconds must be finite and positive before either provider dispatches;
-Companion defaults to ten seconds when omitted. A recognized malformed/missing
-Companion status reports power as `unknown`, not a retained known On/Off value.
+Companion defaults to ten seconds when omitted. In [Companion-only Plex tests](library.md#companion-only-navigation-and-playback)
+on AppleTV6,2 / tvOS 26.6.1, default and explicit ten-second skips moved the
+playhead in both directions even though media availability stayed `unknown`.
+A malformed or missing state in a recognized Companion power notification reports
+`unknown`, not a retained On/Off value.
 
 **Headphone caution:** In [Companion-only testing](https://github.com/energee/node-appletv-remote/issues/83),
 a volume-down command was acknowledged but the listener heard an increase through
