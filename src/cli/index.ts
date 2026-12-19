@@ -20,6 +20,7 @@ import { DmapPairing } from '../dmap/pairing.js';
 import { RaopStream } from '../raop/stream.js';
 import { extractRaopMetadata } from '../raop/metadata.js';
 import { openRaopInput, type RaopInput } from './raop-input.js';
+import { artworkArguments, type ArtworkArguments } from './artwork-options.js';
 import { Bonjour, type Service } from 'bonjour-service';
 import { readFileSync, writeFileSync, existsSync, realpathSync } from 'node:fs';
 import { isIPv4 } from 'node:net';
@@ -418,19 +419,21 @@ async function cmdQueue(deviceId?: string, json = false, context?: JsonOperation
   }
 }
 
-/** `atv artwork [device] [file]`: save 600x600 now-playing artwork (default artwork.jpg). */
-async function cmdArtwork(deviceId?: string, outputFile?: string, json = false, context?: JsonOperationContext): Promise<JsonCommandResult | void> {
+/** Save current artwork without opening the output file until nonempty bytes arrive. */
+async function cmdArtwork({ deviceId, outputFile, width, height }: ArtworkArguments, json = false, context?: JsonOperationContext): Promise<JsonCommandResult | void> {
   const atv = await connectSession(deviceId, ['requestArtwork'], undefined, context);
   try {
     context?.signal.throwIfAborted();
     console.error('Requesting artwork...');
-    const artwork = await atv.execute('requestArtwork', 600, 600);
-    if (artwork) {
+    const artwork = await atv.execute('requestArtwork', width, height);
+    context?.signal.throwIfAborted();
+    const requested = { width, height };
+    if (artwork && artwork.length > 0) {
       const filename = outputFile ?? 'artwork.jpg';
       writeFileSync(filename, artwork);
-      if (json) return { deviceId: commandDeviceIds.get(atv) ?? atv.device.deviceId, data: { path: filename, bytes: artwork.length, available: true } };
+      if (json) return { deviceId: commandDeviceIds.get(atv) ?? atv.device.deviceId, data: { path: filename, bytes: artwork.length, available: true, requested } };
       console.log(`Artwork saved to ${filename} (${artwork.length} bytes)`);
-    } else if (json) return { deviceId: commandDeviceIds.get(atv) ?? atv.device.deviceId, data: { available: false } };
+    } else if (json) return { deviceId: commandDeviceIds.get(atv) ?? atv.device.deviceId, data: { available: false, requested } };
     else console.log('No artwork available.');
   } catch (error) { commandFailure(error, atv); } finally {
     await atv.close();
@@ -702,7 +705,8 @@ function help(): void {
   atv --json <command> ...          Emit versioned JSON Lines (supports watch [device])
   atv watch [device]                Stream normalized state until interrupted
   atv remote | state | queue | messages | keyboard | companion-test [device]
-  atv artwork [device] [output.jpg]
+  atv artwork [device] [output.jpg] [--width <pixels>] [--height <pixels>]
+                                       Positive integer hints; one dimension leaves the other automatic
   atv help | --help | -h
 
 Remote keys (provider-dependent): ${COMMAND_NAMES.join(', ')}
@@ -1291,12 +1295,10 @@ export async function main(argv: string[], jsonInternal = false, context?: JsonO
         case 'companion-test': return cmdCompanionTest(args[0]);
       }
       return;
-    case 'artwork':
-      if (args.length > 2) throw new Error('Usage: atv artwork [device] [output.jpg]');
-      {
-        const result = await cmdArtwork(args[0], args[1], jsonInternal, context);
-        return jsonInternal ? result : undefined;
-      }
+    case 'artwork': {
+      const result = await cmdArtwork(artworkArguments(args), jsonInternal, context);
+      return jsonInternal ? result : undefined;
+    }
     default: throw new Error(`Unknown command: ${cmd}. Run "atv --help".`);
   }
   const atv = await connectSession(device, [selectedOperation], undefined, context);

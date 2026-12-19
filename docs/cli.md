@@ -12,7 +12,10 @@ atv command up doubleTap [deviceId]  # action: singleTap (default), doubleTap, h
 atv remote [deviceId]             # interactive remote; type `help` for commands
 atv state [deviceId]              # what's playing
 atv queue [deviceId]              # playback queue
-atv artwork [deviceId] [out.jpg]  # save current artwork
+atv artwork [deviceId] [out.jpg] [--width <pixels>] [--height <pixels>]
+atv artwork living-room cover.jpg --width 800  # height chosen by receiver
+atv artwork --height 480 living-room cover.jpg
+atv --json artwork living-room cover.jpg --width 800 --height 600
 atv messages [deviceId]           # stream raw MRP messages until Ctrl+C
 atv keyboard [deviceId]           # stream keyboard/text events
 atv --help                       # complete syntax and available keys
@@ -56,6 +59,30 @@ atv raop-stream 192.168.1.20 https://example.test/track.mp3
 atv raop-stream 192.168.1.20 pcm:https://example.test/track.pcm # explicit remote raw PCM
 atv raop-stream 192.168.1.20 track.flac --device "Family Room" # existing AirPlay HAP pairing
 ```
+## Artwork size hints
+
+With no size options, `atv artwork [deviceId] [out.jpg]` still requests 600x600
+and writes `artwork.jpg` by default. `--width` and `--height` accept positive,
+safe decimal integers (also `--width=800`). Options may precede or follow the
+existing device/output positionals. With only width, height is sent as `0`;
+with only height, width is `0`. Both MRP and DMAP use `0` to let the receiver
+choose that dimension. These are hints: receivers/apps can ignore them, and
+the file is neither resized nor converted to match its extension.
+Duplicate options, unknown flags and invalid dimensions fail before discovery
+or connection. Use `--` before a positional filename that begins with `-`.
+
+Missing or empty artwork prints `No artwork available.` and leaves an existing
+output file untouched. A request failure also does not open the file; write
+failures propagate and close the connection. A successful result replaces the
+requested file with the received bytes. The CLI does not opt into remote URL
+fallback; see [library artwork privacy](library.md#artwork-identity-caching-and-privacy).
+
+JSON mode returns `available: true`, `path`, `bytes`, and `requested: { width,
+height }` after saving. Missing artwork returns `available: false` plus the same
+requested hints, without a path/byte count or file write. `0` in `requested`
+means automatic, not the image's actual dimension. Image bytes are never emitted
+to JSON stdout. Receiver sizing behavior has not been hardware-verified.
+
 ## JSON Lines mode
 
 Prefix a supported command with `--json` to receive only UTF-8 JSON Lines on stdout. Diagnostics remain on stderr. Every line is one object with `version: 1`, `type` (`result`, `event`, or `error`), `command`, ISO-8601 `timestamp`, optional selected `deviceId`, and a typed `data` object:
@@ -107,7 +134,8 @@ Action rows include every supported alias/subcommand; request rejection produces
 | `state` | `{"hasPlayback":true,"playerIdentifier":null,"title":"Song","artist":null,"album":null,"genre":null,"duration":null,"elapsedTime":0,"playbackRate":0,"playbackState":"paused","appDisplayName":null,"appBundleIdentifier":null}` |
 | Additional `state` / normalized `playback` metadata | `{"mediaType":"video","mediaSubType":null,"seriesName":"Series","seasonNumber":0,"episodeNumber":0,"contentIdentifier":null,"uniqueIdentifier":"123","iTunesStoreIdentifier":"9223372036854775807","iTunesStoreSubscriptionIdentifier":null,"iTunesStoreArtistIdentifier":null,"iTunesStoreAlbumIdentifier":null,"shuffleState":"off","repeatState":"all"}` |
 | `queue` | `{"items":[{"id":"track","title":"Song","artist":"Artist","album":"Album"}]}` |
-| `artwork` | `{"path":"cover.jpg","bytes":1234,"available":true}` |
+| `artwork --width 800` | `{"path":"cover.jpg","bytes":1234,"available":true,"requested":{"width":800,"height":0}}` |
+| `artwork` (absent) | `{"available":false,"requested":{"width":600,"height":600}}` |
 | `command up`, `cmd up` | `{"command":"up","action":"singleTap","acknowledged":false}` |
 | `command play`, `command guide` (representative correlated media/Companion buttons) | `{"command":"play","action":"singleTap","acknowledged":true}` (the command field echoes the actual key) |
 | `stop`, `seek`, `skip-forward`, `skip-backward`, `shuffle`, `repeat` | `{"acknowledged":true}` |
