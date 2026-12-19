@@ -22,6 +22,7 @@ import { CompanionPairSetup } from './companion/pair-setup.js';
 import { readTextSession, rtiClearTextPayload, rtiInputTextPayload } from './companion/text-input.js';
 import { OpackFloat, type OpackDict, type OpackValue } from './companion/opack.js';
 import type { HAPCredentials } from './auth/types.js';
+import { controllerInfo, type ControllerInfo } from './controller.js';
 import type { DiscoveredDeviceInfo } from './discovery.js';
 
 /** Keyboard focus state from an MRP KeyboardMessage, emitted as `keyboard`. */
@@ -316,8 +317,11 @@ export class AppleTV extends EventEmitter {
   /** Last text-field focus from Companion RTI; set by connectCompanion()'s `_tiStart` reply, then `_tiStarted`/`_tiStopped` events; unknown before Companion connects and after it closes. */
   textFocusState: KeyboardFocusState = KeyboardFocusState.Unknown;
 
-  constructor(info: DiscoveredDeviceInfo) {
+  private readonly controller: ControllerInfo;
+
+  constructor(info: DiscoveredDeviceInfo, controller?: ControllerInfo) {
     super();
+    this.controller = controllerInfo(controller);
     this.name = info.name;
     this.address = info.address;
     this.port = info.port;
@@ -334,7 +338,7 @@ export class AppleTV extends EventEmitter {
   async startPairing(): Promise<PairSetup> {
     if (!this.port && this.mrpPort && this.mrpEnabled !== false) {
       const placeholder = { clientId: '', clientLTSK: Buffer.alloc(0), clientLTPK: Buffer.alloc(0), serverLTPK: Buffer.alloc(0), serverId: '' };
-      return new LegacyMRPConnection(this.mrpAddress, this.mrpPort, placeholder).startPairing();
+      return new LegacyMRPConnection(this.mrpAddress, this.mrpPort, placeholder, 0, this.controller).startPairing();
     }
     if (!this.port) throw new Error('No MRP transport available; use DmapPairing for DMAP or Companion pairing');
     const ps = new PairSetup(this.address, this.port);
@@ -348,8 +352,8 @@ export class AppleTV extends EventEmitter {
     this.resetRuntimeState();
     if (!this.port && !(this.mrpPort && this.mrpEnabled !== false)) throw new Error('No MRP transport available; use connectCompanion');
     const connection = this.connection = this.port
-      ? new AirPlayConnection(this.address, this.port, credentials, options.settleMs)
-      : new LegacyMRPConnection(this.mrpAddress, this.mrpPort!, credentials, options.settleMs);
+      ? new AirPlayConnection(this.address, this.port, credentials, options.settleMs, this.controller)
+      : new LegacyMRPConnection(this.mrpAddress, this.mrpPort!, credentials, options.settleMs, this.controller);
     this.airPlayErrorSource = connection;
     connection.on('close', () => {
       if (this.connection !== connection) return;
@@ -427,7 +431,7 @@ export class AppleTV extends EventEmitter {
   async startCompanionPairing(options?: { companionPort?: number }): Promise<CompanionPairSetup> {
     const port = options?.companionPort ?? this.companionPort;
     if (!port) throw new Error('No companion port available');
-    const ps = new CompanionPairSetup(this.companionAddress, port);
+    const ps = new CompanionPairSetup(this.companionAddress, port, { name: this.controller.name });
     await ps.start();
     return ps;
   }
@@ -469,7 +473,7 @@ export class AppleTV extends EventEmitter {
       await connection.sendRequest('_systemInfo', new Map<OpackValue, OpackValue>([
         ['_bf', 0], ['_cf', 512], ['_clFl', 128], ['_i', this.deviceId.replaceAll(':', '').toLowerCase()],
         ['_idsID', credentials.clientId], ['_pubID', this.deviceId], ['_sf', 256], ['_sv', '170.18'],
-        ['model', this.model], ['name', this.name],
+        ['model', this.controller.model ?? this.model], ['name', this.controller.name ?? this.name],
       ]));
       // Register the remote service before TVRCSessionStart and app/power/RTI requests (pyatv #2855).
       await this.startTouch();

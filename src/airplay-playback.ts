@@ -13,6 +13,7 @@ import { parseBuffer } from 'bplist-parser';
 import { connectSocket, hostForURL, parseHTTPMessage, type ParsedHTTP } from './connection.js';
 import { PairVerify } from './auth/pair-verify.js';
 import type { HAPCredentials } from './auth/types.js';
+import { controllerInfo, type ControllerInfo } from './controller.js';
 import { HAPSession } from './util/hap-session.js';
 import { hkdfSha512 } from './util/crypto.js';
 import { timingReply } from './raop/packets.js';
@@ -240,7 +241,11 @@ export class AirPlayPlaybackSession {
   private localFile?: LocalFileServer;
 
 
-  constructor(private host: string, private port: number, private credentials: HAPCredentials) {}
+  private readonly controller: ControllerInfo;
+
+  constructor(private host: string, private port: number, private credentials: HAPCredentials, controller?: ControllerInfo) {
+    this.controller = controllerInfo(controller);
+  }
 
   /**
    * Queue one local regular file through an opaque, temporary HTTP URL. The receiver must be able
@@ -295,7 +300,7 @@ export class AirPlayPlaybackSession {
       await this.openTiming(socket.localAddress!);
       if (this.closed) throw new Error('Playback session closed');
       const mac = randomMac();
-      const setup = await this.request('SETUP', this.uri, 'RTSP/1.0', senderSetupBody(mac, this.timing!.address().port));
+      const setup = await this.request('SETUP', this.uri, 'RTSP/1.0', senderSetupBody(mac, this.timing!.address().port, this.controller));
       const setupInfo = parseBuffer(setup.body)[0] as Record<string, unknown>;
       const eventPort = setupInfo.eventPort;
       const timingPort = setupInfo.timingPort;

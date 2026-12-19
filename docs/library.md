@@ -2,6 +2,31 @@
 
 The `AppleTV` API in depth: pairing, remote control, now-playing state, Companion features, connection lifecycle, gestures, audio routing and events. DMAP and audio streaming have their own pages.
 
+## Controller description
+
+Pass a `ControllerInfo` separately from receiver details. The client snapshots
+it at construction. Use a non-sensitive label: the receiver can display it
+and standalone MRP sends device information before authentication.
+
+```typescript
+const controller = { name: 'Desk remote', model: 'Tablet' };
+const remote = new AppleTV(device, controller);
+// Or, with previously stored credentials:
+const session = new DeviceSession(device, { credentials, controller });
+```
+
+All fields are optional, nonblank strings of at most 128 UTF-8 bytes without
+control characters. Omitted fields retain their protocol defaults. Companion
+uses `name` for pairing and `name` and `model` for session registration. MRP
+uses both and `osBuildVersion`. AirPlay 2 SETUP also accepts `osName` and
+`osVersion`; `AirPlayPlaybackSession` and `RaopStream` take the description
+as their fourth constructor argument. Legacy RAOP does not send it. DMAP
+pairing retains its own `name` option.
+
+A new label does not change a pairing ID, key, receiver name or trust decision.
+Reconnect with the same credentials and a new description to change what the
+client sends. This does not rename a pairing already saved on the receiver.
+
 ## Find and pair
 
 ```typescript

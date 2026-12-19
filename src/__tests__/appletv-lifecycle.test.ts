@@ -1,6 +1,7 @@
 /** Failed high-level connection setup must not leave command-capable clients. */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AppleTV } from '../appletv.js';
+import { DeviceSession } from '../session.js';
 import { AirPlayConnection } from '../connection.js';
 import { CompanionConnection } from '../companion/connection.js';
 import { Credentials } from '../credentials.js';
@@ -15,6 +16,31 @@ beforeEach(() => {
   vi.spyOn(CompanionConnection.prototype, 'sendMessage').mockImplementation(() => {});
 });
 afterEach(() => vi.restoreAllMocks());
+it('snapshots each controller label without changing stored Companion identifiers or receiver details', async () => {
+  const device = { name: 'TV', address: 'offline', port: 0, deviceId: 'receiver', model: 'AppleTV6,2', companionPort: 1234 };
+  vi.spyOn(CompanionConnection.prototype, 'connect').mockResolvedValue();
+  const requests = vi.mocked(CompanionConnection.prototype.sendRequest);
+  const controller = { name: 'Room One', model: 'Tablet' };
+  const first = new DeviceSession(device, { credentials: { companion: credentials }, controller });
+  controller.name = 'Room Two';
+  const second = new DeviceSession(device, { credentials: { companion: credentials }, controller });
+  for (const session of [first, second]) {
+    try { await session.connect(); } finally { await session.close(); }
+  }
+  const descriptions = requests.mock.calls.filter(([id]) => id === '_systemInfo').map(([, fields]) => Object.fromEntries(fields));
+  expect(descriptions).toMatchObject(['Room One', 'Room Two'].map(name => ({
+    _idsID: 'test', _pubID: 'receiver', model: 'Tablet', name,
+  })));
+  expect(device.name).toBe('TV');
+});
+
+it.each([{ name: '  ' }, { name: 'bad\nvalue' }, { model: 'é'.repeat(65) }, { name: 'valid', clientId: 'override' }])(
+  'rejects invalid controller metadata before connecting: %j', controller => {
+    expect(() => new AppleTV({ name: 'TV', address: 'offline', port: 7000, deviceId: 'receiver', model: 'TV' }, controller))
+      .toThrow(/controller/);
+  },
+);
+
 it('failed AirPlay setup invalidates the high-level connection', async () => {
   const tv = new AppleTV({ name: 'offline', address: 'offline', port: 7000, deviceId: 'test', model: 'test' });
   vi.spyOn(AirPlayConnection.prototype, 'connect').mockRejectedValue(new Error('setup failed'));
