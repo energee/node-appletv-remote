@@ -160,6 +160,11 @@ describe('CLI operations', () => {
     await expect(run(['text', 'get'])).rejects.toThrow(/^Operation failed$/);
     expect(console.error).not.toHaveBeenCalledWith(expect.stringContaining('private field contents'));
   });
+  it('does not expose private text that resembles a JSON-mode diagnostic', async () => {
+    vi.spyOn(AppleTV.prototype, 'getText').mockRejectedValue(new Error('Unsupported in JSON mode: private field contents'));
+    await expect(run(['text', 'get'])).rejects.toThrow(/^Command is unsupported in JSON mode$/);
+    expect(console.error).not.toHaveBeenCalledWith(expect.stringContaining('private field contents'));
+  });
   it('dispatches control-center through the existing Companion PageDown action', async () => {
     vi.spyOn(AppleTV.prototype, 'pageDown').mockResolvedValue(undefined);
     vi.spyOn(AppleTV.prototype, 'sendKeyCommand');
@@ -185,6 +190,8 @@ describe('CLI operations', () => {
     await run(['commands']);
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining('atv text get [device]'));
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining('aliases: cmd'));
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining('atv shuffle <off|albums|songs> [device]'));
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining('atv repeat <off|track|all> [device]'));
     expect(scan).not.toHaveBeenCalled();
     expect(AppleTV.prototype.connectCompanion).not.toHaveBeenCalled();
   });

@@ -913,7 +913,7 @@ function jsonError(error: unknown): Record<string, unknown> {
   let code = 'operation_failed';
   let message = 'Operation failed';
   if (error instanceof JsonOutputLimitError) { code = 'output_limit'; message = error.message; }
-  else if (/Unsupported in JSON mode/i.test(detail)) { code = 'unsupported'; message = detail; }
+  else if (/Unsupported in JSON mode/i.test(detail)) { code = 'unsupported'; message = 'Command is unsupported in JSON mode'; }
   else if (/No text field is focused|not focused/i.test(detail)) { code = 'text_unfocused'; message = 'No text field is focused'; }
   // "No configured implementation": no stored pairing's protocol can perform the operation.
   else if (error instanceof SyntaxError || /credentials|paired device|No configured implementation/i.test(detail)) {
