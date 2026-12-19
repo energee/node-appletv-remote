@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- Experimental `AirPlayPlaybackSession.requestSeek(seconds)` targets the queued item.
+  A successful request does not confirm a position change; tvOS verification is pending (#44).
+
 ### Fixed
 
 - Companion pair-setup works on tvOS 27. The Apple TV now answers M1 with an empty `0x01` frame

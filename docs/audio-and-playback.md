@@ -76,9 +76,22 @@ tvOS 26.6 (23L773). HLS plays.** Measured on both TVs in October 2026:
   TVs; its testers report MP4 playing on Apple TV 4K (3rd gen) on tvOS 26.5 and 27.0.
 
 Use HLS for these models. Answering `unhandledURL` by proxying the media through the sender may make
-MP4 work; it is not implemented. See also #44 (seeking has no effect on tvOS 26).
+MP4 work; it is not implemented.
 Unreachable or unsupported URLs may never produce a receiver error (#45); use `startupTimeoutMs`
 to reject boundedly if the receiver never confirms startup.
+
+### Experimental seeking (#44)
+
+`await playback.requestSeek(30)` requests an absolute position in seconds on the
+current playing or paused item. It checks `getStatus()` first, rejects while idle,
+and re-sends a positive playing rate after the seek unless a pause or stop was observed.
+It neither requeues the URL nor restarts a paused item. Check subsequent `getStatus()`
+positions: HTTP success alone does not mean the playhead moved.
+
+On tvOS 26.6, earlier unscoped `seek` and `seekToTime` requests returned 200 without
+a jump. The new request uses the original item UUID and a separate `SeekID`, following
+[a smart-TV implementation](https://github.com/abdelaziz-mahdy/dart_cast/blob/ceca1fd82dab538f688dcf6748ab300e076d3222/lib/src/protocols/airplay/airplay_media_controller.dart#L552-L573).
+The command format is loopback-tested, **not verified on tvOS**.
 
 ## Legacy AirPlay URL playback (experimental, #82)
 
