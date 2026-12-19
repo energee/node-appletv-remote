@@ -57,6 +57,9 @@ describe('session-owned media', () => {
     const movie = await value.playFile('/media/movie.mp4');
     expect(state.playback[0]).toMatchObject({ host: device.address, port: 7000, credentials: keys, file: '/media/movie.mp4' });
     expect(value.activeStream).toBe(movie);
+    expect(value.featureAvailability('setVolume')).toBe('unsupported');
+    await expect(value.execute('pause')).rejects.toThrow('does not support');
+    await expect(value.execute('setVolume', 30)).rejects.toThrow('does not support');
     expect(() => value.streamPcm(Buffer.alloc(4))).toThrow('already owns');
     await movie.stop();
     expect(value.activeStream).toBeUndefined();
