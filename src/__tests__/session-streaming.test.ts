@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
   playback: [] as Array<EventEmitter & { close: () => void; host: string; port: number; credentials: unknown; file?: string }>,
   audio: [] as Array<{ address: string; port: number; options?: RaopStreamOptions }>,
   fail: false, pending: false,
+  cleanup: undefined as Promise<void> | undefined,
 }));
 // Hoisted mock factory: the import intentionally supplies the provider-module boundary.
 vi.mock('../airplay-playback.js', async () => {
@@ -18,7 +19,10 @@ vi.mock('../airplay-playback.js', async () => {
     constructor(readonly host: string, readonly port: number, readonly credentials: unknown) { super(); state.playback.push(this); }
     async playUrl() {
       if (state.fail) throw new Error('Authentication rejected');
-      if (state.pending) await new Promise<void>((resolve, reject) => this.once('close', () => reject(new Error('Canceled setup'))));
+      if (state.pending) {
+        try { await new Promise<void>((resolve, reject) => this.once('close', () => reject(new Error('Canceled setup')))); }
+        finally { await state.cleanup; }
+      }
     }
     async playFile(path: string) { this.file = path; await this.playUrl(); }
     async getStatus() { return { state: 'playing' }; }
@@ -45,7 +49,7 @@ const device: DiscoveredDeviceInfo = {
   name: 'Receiver', address: '192.0.2.1', port: 7000, model: 'AppleTV6,2', deviceId: 'test',
   raopAddress: '192.0.2.2', raopPort: 5000, raopTxt: { features: '0x0,0x10000' },
 };
-beforeEach(() => { state.playback.length = 0; state.audio.length = 0; state.fail = state.pending = false; });
+beforeEach(() => { state.playback.length = 0; state.audio.length = 0; state.fail = state.pending = false; state.cleanup = undefined; });
 async function session(info = device) {
   const value = new DeviceSession(info, { credentials: { airplay: keys }, transports: {} });
   await value.connect();
@@ -91,6 +95,28 @@ describe('session-owned media', () => {
     expect(value.activeStream).toBeUndefined();
     await value.close();
   });
+  it.each(['abort', 'close'] as const)('retains setup ownership and waits for cleanup on %s', async action => {
+    const value = await session();
+    state.pending = true;
+    let cleanup!: () => void;
+    state.cleanup = new Promise<void>(resolve => { cleanup = resolve; });
+    const cancel = new AbortController();
+    const setup = value.playFile('/media/movie.mp4', 0, { signal: cancel.signal });
+    const rejected = expect(setup).rejects.toThrow('Canceled setup');
+    const handle = value.activeStream!;
+    let completed = false;
+    const completion = handle.completion.catch(() => {}).then(() => { completed = true; });
+    if (action === 'abort') cancel.abort();
+    const closing = value.close();
+    expect(value.activeStream).toBe(handle);
+    await Promise.resolve();
+    expect(completed).toBe(false);
+    cleanup();
+    await Promise.all([closing, completion, rejected]);
+    expect(value.activeStream).toBeUndefined();
+    await expect(handle.completion).rejects.toThrow();
+  });
+
   it('cancels in-flight local-file setup on idempotent session close', async () => {
     const value = await session();
     state.pending = true;
