@@ -211,7 +211,16 @@ atv --storage /private/path/devices.json settings list "Living Room"
 Supported keys are `airplay.settleMs` and `mrp.settleMs` (finite nonnegative
 milliseconds), and `<protocol>.endpoint.address` / `<protocol>.endpoint.port` for
 `airplay`, `mrp`, `companion`, and `dmap` (a host name/IP without a URL, and an integer
-port from 1 through 65535). These are connection overrides, not receiver preferences.
+port from 1 through 65535). `raop.streaming.protocolVersion` accepts `auto`, `1`, or `2`;
+`raop.streaming.timingPort` and `raop.streaming.controlPort` accept local UDP port integers
+from 0 through 65535 (0 means ephemeral). Two equal nonzero local ports reject.
+These streaming settings apply to `raop-stream ... --device <selector>` and are passed
+to the sender without changing authentication or receiver capability checks.
+These are connection overrides, not receiver preferences. The separate legacy
+`dmap.controllerName` is a nonblank display label used only when advertising this
+controller during DMAP pairing (default `atv CLI`); it never changes pairing keys.
+General controller model/OS metadata remains a per-client library option, not
+persisted receiver configuration.
 `reset` removes only that override, retaining credentials, other settings and devices.
 Changes persist only after a successful atomic save; errors never print adapter contents.
 

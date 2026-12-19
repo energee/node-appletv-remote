@@ -128,9 +128,27 @@ describe('settings CLI', () => {
     await main(['settings', 'reset', 'AA:BB', 'dmap.endpoint.port']);
     expect(io.document.devices[0].settings?.dmap?.endpoint).toEqual({});
   });
-  it.each([['password', 'secret'], ['companion.settleMs', '1'], ['airplay.settleMs', '-1'], ['airplay.endpoint.port', '65536'], ['airplay.endpoint.port', '1x'], ['dmap.endpoint.address', 'http://user:password@host']])('rejects invalid %s without IO', async (key, value) => {
+  it.each([['password', 'secret'], ['companion.settleMs', '1'], ['airplay.settleMs', '-1'], ['airplay.endpoint.port', '65536'], ['airplay.endpoint.port', '1x'], ['dmap.endpoint.address', 'http://user:password@host'], ['raop.streaming.protocolVersion', '3'], ['raop.streaming.timingPort', '-1']])('rejects invalid %s without IO', async (key, value) => {
     await expect(main(['settings', 'set', 'AA:BB', key, value])).rejects.toThrow(/Unknown|Invalid/);
     expect(io.reads).toEqual([]);
+  });
+  it('changes and resets the legacy DMAP display label without changing pairing keys', async () => {
+    await main(['settings', 'set', 'AA:BB', 'dmap.controllerName', 'My Remote']);
+    expect(io.document.devices[0].settings?.dmap?.controllerName).toBe('My Remote');
+    expect(console.log).toHaveBeenCalledWith('dmap.controllerName\tMy Remote\tpersisted');
+    await main(['settings', 'reset', 'AA:BB', 'dmap.controllerName']);
+    expect(io.document.devices[0].settings?.dmap?.controllerName).toBeUndefined();
+    expect(io.document.devices[0].credentials?.dmap?.guid).toBe('0x0123456789ABCDEF');
+  });
+  it('persists and resets typed streaming settings without changing authentication material', async () => {
+    await main(['settings', 'set', 'AA:BB', 'raop.streaming.protocolVersion', '2']);
+    await main(['settings', 'set', 'AA:BB', 'raop.streaming.timingPort', '6000']);
+    await expect(main(['settings', 'set', 'AA:BB', 'raop.streaming.controlPort', '6000'])).rejects.toThrow('must not share');
+    expect(io.document.devices[0].settings?.raop?.streaming).toEqual({ protocolVersion: '2', timingPort: 6000 });
+    await main(['settings', 'reset', 'AA:BB', 'raop.streaming.protocolVersion']);
+    expect(io.document.devices[0].settings?.raop?.streaming).toEqual({ timingPort: 6000 });
+    expect(io.document.devices[0].credentials?.dmap?.guid).toBe('0x0123456789ABCDEF');
+    expect(console.log).toHaveBeenCalledWith('raop.streaming.protocolVersion\tauto\tdefault');
   });
   it('rejects ambiguous or missing selectors without writing', async () => {
     await expect(main(['settings', 'list', 'living'])).rejects.toThrow('ambiguous');

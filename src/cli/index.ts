@@ -220,9 +220,11 @@ async function findDevice(record: DeviceRecord, accepts: (device: DiscoveredDevi
 /** Try nonsecret endpoint hints before discovery; retries stop before any operation is dispatched. */
 async function connectCached(record: DeviceRecord, accepts: (device: DiscoveredDeviceInfo) => boolean, connect: (device: DiscoveredDeviceInfo) => Promise<DeviceSession>, signal?: AbortSignal, retry = true): Promise<DeviceSession> {
   const saved = record.hints;
-  const endpoint = Object.values(record.settings ?? {}).map(settings => settings.endpoint)
-    .find(value => value?.address || value?.companionAddress || value?.mrpAddress || value?.dmapAddress);
-  const address = endpoint?.address ?? endpoint?.companionAddress ?? endpoint?.mrpAddress ?? endpoint?.dmapAddress ?? saved?.address;
+  const configured = record.settings;
+  const address = configured?.airplay?.endpoint?.address ?? saved?.address ??
+    configured?.mrp?.endpoint?.mrpAddress ?? configured?.mrp?.endpoint?.address ??
+    configured?.companion?.endpoint?.companionAddress ?? configured?.companion?.endpoint?.address ??
+    configured?.dmap?.endpoint?.dmapAddress ?? configured?.dmap?.endpoint?.address;
   if (address) {
     const cached: DiscoveredDeviceInfo = { ...saved, name: saved?.name ?? record.key,
       deviceId: record.aliases[0] ?? record.key, identifiers: record.aliases,
@@ -264,18 +266,24 @@ async function connectSession(deviceId?: string, operations?: readonly SessionOp
       throw new Error(`No configured implementation for ${operation}`);
     }
   }
+  const configured = {
+    airplay: store.resolveSettings(record.key, 'airplay', { settleMs: record.settings?.airplay?.settleMs ?? 500 }),
+    mrp: store.resolveSettings(record.key, 'mrp', { settleMs: record.settings?.mrp?.settleMs ?? 500 }),
+    companion: store.resolveSettings(record.key, 'companion'),
+    dmap: store.resolveSettings(record.key, 'dmap'),
+  };
   const options = { credentials, operations,
     settleMs: process.env.ATV_SETTLE_MS === undefined ? undefined : settleMs(),
     protocolOptions: {
-      airplay: { settleMs: record.settings?.airplay?.settleMs ?? 500 },
-      mrp: { settleMs: record.settings?.mrp?.settleMs ?? 500 },
+      airplay: { settleMs: configured.airplay.settleMs },
+      mrp: { settleMs: configured.mrp.settleMs },
     },
     ...(protocol ? { transports: { [protocol]: {} } } : {}) };
   const configuredDevice = (device: DiscoveredDeviceInfo): DiscoveredDeviceInfo => {
-    const airplay = record.settings?.airplay?.endpoint;
-    const mrp = record.settings?.mrp?.endpoint;
-    const companion = record.settings?.companion?.endpoint;
-    const dmap = record.settings?.dmap?.endpoint;
+    const airplay = configured.airplay.endpoint;
+    const mrp = configured.mrp.endpoint;
+    const companion = configured.companion.endpoint;
+    const dmap = configured.dmap.endpoint;
     return { ...device,
       address: airplay?.address ?? device.address, port: airplay?.port ?? device.port,
       mrpAddress: mrp?.mrpAddress ?? mrp?.address ?? device.mrpAddress ?? device.address,
@@ -559,7 +567,8 @@ async function cmdDmapPair(localAddress: string) {
   if (!device) return;
 
   const store = await storage();
-  const controllerName = store.get(device.deviceId)?.settings?.dmap?.controllerName ?? 'atv CLI';
+  const configuredRecord = store.get(device.deviceId);
+  const controllerName = configuredRecord ? store.resolveSettings(configuredRecord.key, 'dmap').controllerName ?? 'atv CLI' : 'atv CLI';
   const pin = String(randomInt(10000)).padStart(4, '0');
   const pairing = new DmapPairing({ name: controllerName, address: localAddress, pin });
   // Ctrl+C must still close the callback server and unpublish the _touch-remote advertisement.
@@ -632,6 +641,10 @@ function findRaopService(address: string, signal?: AbortSignal): Promise<{ port:
 async function cmdRaopStream(address: string, input: string, deviceSelector?: string) {
   const remote = /^https?:\/\//i.test(input) || /^pcm:https?:\/\//i.test(input);
   if (!remote && !existsSync(input)) throw new Error(`No such file: ${input}`);
+  // Resolve and validate persisted streaming options before opening/owning the input source.
+  const record = deviceSelector === undefined ? undefined : await loadRecord(deviceSelector, 'airplay');
+  const store = record === undefined ? undefined : await storage();
+  const streaming = record === undefined ? undefined : store!.resolveSettings(record.key, 'raop').streaming;
   const cancellation = new AbortController();
   const cancel = () => cancellation.abort(new Error('RAOP aborted'));
   process.once('SIGINT', cancel);
@@ -653,12 +666,12 @@ async function cmdRaopStream(address: string, input: string, deviceSelector?: st
     let credentials: HAPCredentials | undefined;
     if (sender.profile === 'airplay2') {
       if (!deviceSelector) throw new Error('AirPlay 2 RAOP requires --device <paired-selector> with stored AirPlay credentials');
-      const record = await loadRecord(deviceSelector, 'airplay');
-      credentials = (await storage()).hap(record.key, 'airplay');
+      credentials = store!.hap(record!.key, 'airplay');
       if (!credentials) throw new Error(`No stored AirPlay credentials for "${deviceSelector}"`);
     }
     console.error(`Streaming ${input} to ${address}:${port} (Ctrl+C to stop)...`);
     await sender.stream(source.source, {
+      ...streaming,
       signal: cancellation.signal,
       ...(credentials === undefined ? {} : { credentials }),
       ...(metadata === undefined ? {} : { metadata }),
@@ -1186,20 +1199,23 @@ export async function main(argv: string[], jsonInternal = false, context?: JsonO
     cliStore = undefined;
     selectedStorage = STORAGE_FILE;
     // Global selection applies to every consumer; alternate stores never import default-home secrets.
-    const storageFlags = argv.filter(value => value === '--storage' || value === '--no-storage');
-    if (storageFlags.length > 1) throw new Error('Usage: select --storage <path> or --no-storage once');
-    const storageIndex = argv.findIndex(value => value === '--storage' || value === '--no-storage');
-    if (storageIndex >= 0) {
-      if (argv[storageIndex] === '--no-storage') {
-        selectedStorage = undefined;
-        argv = argv.filter((_, index) => index !== storageIndex);
-      } else {
-        const path = argv[storageIndex + 1];
+    let storageIndex = -1;
+    let storageEnd = -1;
+    for (let index = 0; index < argv.length; index++) {
+      const flag = argv[index];
+      if (flag === '--json') continue;
+      if (flag !== '--storage' && flag !== '--no-storage') break;
+      if (storageIndex >= 0) throw new Error('Usage: select --storage <path> or --no-storage once');
+      storageIndex = index;
+      if (flag === '--no-storage') selectedStorage = undefined;
+      else {
+        const path = argv[++index];
         if (!path?.trim() || path.startsWith('--')) throw new Error('Usage: --storage <path>');
         selectedStorage = path;
-        argv = argv.filter((_, index) => index !== storageIndex && index !== storageIndex + 1);
       }
+      storageEnd = index;
     }
+    if (storageIndex >= 0) argv = argv.filter((_, index) => index < storageIndex || index > storageEnd);
     const jsonIndexes = argv.reduce<number[]>((indexes, value, index) => value === '--json' ? [...indexes, index] : indexes, []);
     if (jsonIndexes.length > 1) {
       const writer = new JsonLineWriter();

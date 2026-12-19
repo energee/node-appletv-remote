@@ -108,9 +108,67 @@ authorize transferring a stored secret to a different identity.
 `resolveConnection(key, protocol, explicitOptions)` applies explicit values over that
 protocol's stored settings over nonsecret endpoint hints. It does not connect or pair:
 pass the resolved endpoint, credentials and supported settings to the chosen controller.
-Only AirPlay/MRP consume `settleMs`; only DMAP consumes `controllerName`. Unset fields
-do not erase existing credentials or settings. Use `removeCredential(key, protocol)`,
-`removeSettings(key, protocol)` or `remove(key)` for explicit deletion.
+Only AirPlay/MRP consume `settleMs`; only DMAP pairing consumes the legacy
+`controllerName` display setting. Unset fields do not erase existing credentials or
+settings. Use `removeCredential(key, protocol)`, `removeSettings(key, protocol)` or
+`remove(key)` for explicit deletion. These methods also accept a known alias.
+
+### Typed protocol settings
+
+`DeviceSettings` maps each protocol to its supported options:
+
+- AirPlay and standalone MRP: `endpoint` and nonnegative `settleMs`.
+- Companion: `endpoint`.
+- DMAP: `endpoint` and the legacy pairing display `controllerName`.
+- RAOP (including AirPlay 2 audio): `endpoint` and `streaming`, containing
+  `protocolVersion` (`'auto'`, `'1'`, or `'2'`), `timingPort`, and `controlPort`.
+
+Canonical endpoints contain `address` and `port`; legacy per-protocol fields such
+as `mrpAddress`/`mrpPort` remain readable. New typed writes reject unsupported keys,
+URL/password-style addresses, invalid values, and conflicting local ports. Local UDP
+ports are integers from 0 to 65535; 0 requests an ephemeral bind, and two equal nonzero
+ports are invalid. Selecting a version never bypasses authentication or capability
+checks. No passwords, transient-auth opt-ins or trust policy are persisted as settings.
+
+`setSettings` updates only the selected service, merging nested endpoint/streaming
+fields while retaining other services, credentials and forward adapter metadata.
+It changes memory only: call `save()` explicitly to persist. `undefined` fields are
+not deletion; use `removeSettings` to reset a whole service, or CLI `settings reset`
+to remove one documented override.
+
+`resolveSettings(keyOrAlias, protocol, perCallOptions)` returns **only supported
+non-secret settings**, never credentials or unknown adapter fields. Precedence is
+library defaults (MRP settle 0 ms; automatic streaming and ephemeral UDP ports),
+persisted settings, then defined per-call options. Nested fields merge separately.
+Conflicts are checked again after merging. Resolution does not modify or save the
+record. Endpoint discovery hints remain a lower-priority input to
+`resolveConnection`; explicit endpoints override persisted canonical and legacy
+endpoint fields. The CLI retains its own 500 ms settle default and environment override.
+
+```typescript
+// The existing, already loaded store can use FileStorage, MemoryStorage or CustomStorage.
+storage.setSettings(device.deviceId, 'raop', {
+  streaming: { protocolVersion: 'auto', timingPort: 6000, controlPort: 6001 },
+});
+await storage.save(); // omit to keep this change session-local
+const { streaming } = storage.resolveSettings(device.deviceId, 'raop', {
+  streaming: { timingPort: 0 }, // explicit per-call override; controlPort remains 6001
+});
+await sender.stream(source, { ...streaming, credentials, signal });
+
+const connection = storage.resolveConnection(device.deviceId, 'airplay', {
+  settleMs: 25, endpoint: { port: 7000 },
+});
+// AppleTV consumes the resolved endpoint and settle delay; credentials stay separate.
+const client = new AppleTV({ ...device, ...connection.endpoint });
+await client.connect(new Credentials(connection.credentials!), { settleMs: connection.settleMs });
+```
+
+The CLI uses the same resolver for control endpoints, settle delays and DMAP pairing;
+`raop-stream --device` validates settings before opening its source and passes the
+selected record's typed streaming settings to the sender. Controller display metadata (`ControllerInfo`,
+including model and OS fields) is a separate per-client API, not receiver connection
+preferences or credentials. The legacy DMAP display name does not change pairing keys.
 
 Version 1 retains unrecognized document, record, credential and hint metadata on rewrite.
 The settings map accepts only supported protocol names. Known fields still undergo
