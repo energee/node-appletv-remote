@@ -19,6 +19,29 @@ npm install -g node-appletv-remote   # `atv` CLI
 
 Requires Node.js 20.19+ (ESM).
 
+### Container CLI
+
+Build locally with `docker build -t atv .` or use the matching release tag
+`ghcr.io/energee/node-appletv-remote:vX.Y.Z` (Linux amd64 and arm64). The image
+includes FFmpeg and runs as UID 1000. Mount a private named volume for `$HOME`;
+it contains credentials. Do not share it or bake it into another image.
+
+```bash
+docker run --rm atv --help
+docker run --rm --network host atv scan --host 192.168.1.20
+docker run --rm -it --network host -v atv-home:/home/node atv pair
+docker run --rm --network host -v atv-home:/home/node \
+  -v "$PWD/music:/media:ro" atv raop-stream 192.168.1.20 /media/song.flac
+```
+
+Host networking on Linux lets multicast discovery and receiver callbacks
+reach the container, but also shares the host network namespace. Bridge NAT
+and Docker Desktop's VM can block multicast and inbound dynamic ports even
+when outbound TCP works. Try targeted scanning for discovery; it does not
+make an unreachable media server or RAOP timing/control ports reachable.
+Use a LAN-routable host for those features. To run offline image checks,
+use `sh scripts/smoke-container.sh atv`.
+
 ## Quick start
 
 ```typescript
