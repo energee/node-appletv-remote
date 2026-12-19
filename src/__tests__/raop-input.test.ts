@@ -1,4 +1,4 @@
-/** CLI audio input routing and ffmpeg lifecycle, without a receiver. */
+/** Public audio input routing and ffmpeg lifecycle, without a receiver. */
 import { EventEmitter } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -14,7 +14,8 @@ class FakeChild extends EventEmitter {
   kill = vi.fn(() => { this.killed = true; this.emit('close', null, true); return true; });
 }
 vi.mock('node:child_process', () => ({ spawn: spawned.spawn }));
-import { FFMPEG_MISSING, openRaopInput } from '../cli/raop-input.js';
+vi.mock('../raop/metadata.js', () => ({ extractRaopMetadata: vi.fn(async (_path, metadata = {}) => ({ metadata })) }));
+import { FFMPEG_MISSING, openRaopInput, streamRaopInput } from '../raop/input.js';
 
 const paths: string[] = [];
 afterEach(() => {
@@ -115,7 +116,7 @@ describe('openRaopInput', () => {
   it('preserves cancellation when abort interrupts a pending decoder read', async () => {
     const child = prepareChild();
     const controller = new AbortController();
-    const input = await openRaopInput('https://example.invalid/audio', controller.signal);
+    const input = await openRaopInput(tempFile('tone.mp3', Buffer.from('fixture')), controller.signal);
     const iterator = (input.source as AsyncIterable<Buffer>)[Symbol.asyncIterator]();
     child.stdout.write(Buffer.from([1, 0, 1, 0]));
     expect((await iterator.next()).value).toEqual(Buffer.from([1, 0, 1, 0]));
@@ -129,16 +130,36 @@ describe('openRaopInput', () => {
 
   it('reports stdout failure before the caller starts consuming and releases the decoder', async () => {
     const child = prepareChild();
-    const input = await openRaopInput('https://example.invalid/audio', new AbortController().signal);
+    const input = await openRaopInput(tempFile('tone.flac', Buffer.from('fixture')), new AbortController().signal);
     child.stdout.emit('error', new Error('decoder output failed'));
     await expect(input.failure).resolves.toMatchObject({ message: 'decoder output failed' });
     await expect(collect(input.source as AsyncIterable<Buffer>)).rejects.toThrow('decoder output failed');
     expect(child.kill).toHaveBeenCalledWith('SIGTERM');
   });
 
+  it('closes a decoder when receiver setup fails before consuming a source', async () => {
+    const child = prepareChild();
+    const receiver = { stream: vi.fn(async () => { throw new Error('receiver rejected'); }) };
+    await expect(streamRaopInput(receiver, tempFile('tone.mp3', Buffer.from('fixture')))).rejects.toThrow('receiver rejected');
+    expect(child.stdout.destroyed).toBe(true);
+    expect(child.kill).toHaveBeenCalledWith('SIGTERM');
+  });
+
+  it('bounds diagnostics and removes secret-bearing URLs', async () => {
+    const child = prepareChild();
+    const input = await openRaopInput(tempFile('tone.mp3', Buffer.from('fixture')));
+    child.stderr.write('https://user:secret@example.invalid/audio?token=private ' + 'x'.repeat(20000));
+    child.stdout.end(); child.emit('close', 1, false);
+    const error = await input.failure;
+    expect(error.message).not.toContain('secret');
+    expect(error.message).not.toContain('private');
+    expect(error.message.length).toBeLessThan(8300);
+    await input.close();
+  });
+
   it('does not treat external signal termination as successful empty audio', async () => {
     const child = prepareChild();
-    const input = await openRaopInput('https://example.invalid/audio', new AbortController().signal);
+    const input = await openRaopInput(tempFile('tone.flac', Buffer.from('fixture')), new AbortController().signal);
     child.stdout.end(); child.emit('close', null, 'SIGKILL');
     await expect(collect(input.source as AsyncIterable<Buffer>)).rejects.toThrow('ffmpeg exited from SIGKILL');
     expect(child.kill).not.toHaveBeenCalled();
