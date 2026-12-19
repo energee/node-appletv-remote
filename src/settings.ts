@@ -1,5 +1,6 @@
 /** Validated non-secret settings shared by the CLI and storage consumers. */
 import type { DeviceRecord, DeviceStorage, EndpointHints, Protocol, MrpProtocolSettings, DmapProtocolSettings, RaopProtocolSettings, StreamingSettings } from './storage.js';
+import { isEndpointAddress } from './endpoint-address.js';
 
 export type SettingSource = 'default' | 'hint' | 'persisted' | 'override';
 export interface EffectiveSetting { key: string; value: string | number | null; source: SettingSource }
@@ -31,7 +32,7 @@ export function validateSetting(key: string, value: unknown): void {
   } else if (field === 'timingPort' || field === 'controlPort') {
     if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 65535) throw new Error('Invalid setting value: expected a local port from 0 to 65535');
   } else if (field === 'address') {
-    if (typeof value !== 'string' || !value.trim() || value !== value.trim() || /[\s\x00-\x1f\x7f/@?#]/.test(value)) throw new Error('Invalid setting value: expected a host name or IP address');
+    if (!isEndpointAddress(value)) throw new Error('Invalid setting value: expected a host name or IP address');
   } else if (typeof value !== 'number' || !Number.isFinite(value) || (field === 'port' ? !Number.isInteger(value) || value < 1 || value > 65535 : value < 0)) {
     throw new Error(field === 'port' ? 'Invalid setting value: expected a port from 1 to 65535' : 'Invalid setting value: expected nonnegative milliseconds');
   }
@@ -84,7 +85,10 @@ export function effectiveSettings(record: DeviceRecord, overrides: { settleMs?: 
     const hint = (record.hints?.[hintField] ?? (field === 'address' ? record.hints?.address : undefined)) as string | number | undefined;
     let source: SettingSource = hint === undefined ? 'default' : 'hint';
     if (persisted !== undefined) source = 'persisted';
-    return { key, value: persisted ?? hint ?? null, source };
+    const value = persisted ?? hint ?? null;
+    // Legacy/custom stores permit arbitrary address strings; never display URL credentials.
+    if (field === 'address' && value !== null) validateSetting(key, value);
+    return { key, value, source };
   });
 }
 export function setDeviceSetting(store: DeviceStorage, selector: string, key: string, value: string | number): DeviceRecord {

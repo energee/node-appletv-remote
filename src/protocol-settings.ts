@@ -1,5 +1,6 @@
 /** Non-secret connection preferences. Display identity and pairing credentials are separate APIs. */
 import type { EndpointHints, Protocol } from './storage.js';
+import { isEndpointAddress } from './endpoint-address.js';
 
 export interface ProtocolEndpoint { address?: string; port?: number }
 export interface ProtocolSettings { endpoint?: ProtocolEndpoint }
@@ -40,7 +41,7 @@ export function validateProtocolSettings(protocol: Protocol, value: unknown): vo
     object(value.endpoint);
     for (const field of ['address', 'companionAddress', 'mrpAddress', 'dmapAddress', 'raopAddress']) {
       const address = value.endpoint[field];
-      if (address !== undefined && (typeof address !== 'string' || !address.trim() || address !== address.trim() || /[\s\x00-\x1f\x7f/@?#]/.test(address))) invalid('endpoint address must be a host name or IP address');
+      if (address !== undefined && !isEndpointAddress(address)) invalid('endpoint address must be a host name or IP address');
     }
     for (const field of ['port', 'companionPort', 'mrpPort', 'dmapPort', 'raopPort']) {
       const port = value.endpoint[field];

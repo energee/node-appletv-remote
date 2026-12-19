@@ -221,7 +221,7 @@ async function findDevice(record: DeviceRecord, accepts: (device: DiscoveredDevi
 async function connectCached(record: DeviceRecord, accepts: (device: DiscoveredDeviceInfo) => boolean, connect: (device: DiscoveredDeviceInfo) => Promise<DeviceSession>, signal?: AbortSignal, retry = true): Promise<DeviceSession> {
   const saved = record.hints;
   const configured = record.settings;
-  const address = configured?.airplay?.endpoint?.address ?? saved?.address ??
+  const address = saved?.address ?? configured?.airplay?.endpoint?.address ??
     configured?.mrp?.endpoint?.mrpAddress ?? configured?.mrp?.endpoint?.address ??
     configured?.companion?.endpoint?.companionAddress ?? configured?.companion?.endpoint?.address ??
     configured?.dmap?.endpoint?.dmapAddress ?? configured?.dmap?.endpoint?.address;
@@ -740,10 +740,10 @@ async function cmdSettings(args: string[], json: boolean): Promise<JsonCommandRe
   let record = selectStoredDevice(store, selector);
   if (action === 'set') record = setDeviceSetting(store, record.key, key, parsed!);
   if (action === 'reset') record = resetDeviceSetting(store, record.key, key);
+  const settings = effectiveSettings(record, process.env.ATV_SETTLE_MS === undefined ? {} : { settleMs: settleMs() });
   if (action !== 'list') {
     try { await store.save(); } catch { throw new Error('Unable to save configured settings store'); }
   }
-  const settings = effectiveSettings(record, process.env.ATV_SETTLE_MS === undefined ? {} : { settleMs: settleMs() });
   if (json) return { deviceId: record.key, data: { settings } };
   for (const setting of settings) console.log(`${setting.key}\t${setting.value ?? '(discovery)'}\t${setting.source}`);
 }

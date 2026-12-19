@@ -89,6 +89,13 @@ describe('typed protocol settings', () => {
     expect(() => store.setSettings('TV', 'raop', settings as never)).toThrow(/unknown or unsupported/);
     expect(store.dirty).toBe(false);
   });
+  it.each(['receiver:7000', '[::1]', 'password=secret', 'bad\\host', '-bad.local'])('rejects malformed socket host %s in library updates and per-call options', async address => {
+    const store = new MemoryStorage(legacyDocument());
+    await store.load();
+    expect(() => store.setSettings('TV', 'mrp', { endpoint: { address } })).toThrow('endpoint address');
+    expect(() => store.resolveSettings('TV', 'mrp', { endpoint: { address } })).toThrow('endpoint address');
+    expect(store.dirty).toBe(false);
+  });
   it('accepts ephemeral and boundary streaming ports without changing authentication fields', () => {
     expect(resolveProtocolSettings('raop', { streaming: { timingPort: 0, controlPort: 65535 } })).toEqual({ endpoint: {}, streaming: { protocolVersion: 'auto', timingPort: 0, controlPort: 65535 } });
     const raw = { endpoint: {}, credentials: 'secret', password: 'secret', streaming: { protocolVersion: '1' as const, credentials: 'secret' } };
