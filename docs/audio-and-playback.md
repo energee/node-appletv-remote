@@ -32,7 +32,13 @@ also surface from subsequent `getStatus()` calls.
 
 ### Local files
 
-`playFile(path, position?, { address?, startupTimeoutMs? })` opens one existing regular file and exposes it at one cryptographically random, temporary HTTP path before queuing it with the existing URL playback flow. The same opt-in startup deadline applies; failure also closes the temporary HTTP listener:
+`playFile(path, position?, { address?, startupTimeoutMs?, delivery? })` serves one local file
+through a temporary, random HTTP URL. For `.mp4` video it uses `ffmpeg` on `PATH` to
+remux the video and optional audio to HLS without re-encoding. This requires a build
+with the `fd` protocol and enough temporary space for the complete presentation.
+Use `delivery: 'direct'` for the original bytes (the default for other extensions),
+or `delivery: 'hls'` for an MP4 with a different name. The optional startup deadline
+starts after preparation and queue acceptance. Failure closes the listener:
 
 ```typescript
 const playback = new AirPlayPlaybackSession(device.address, device.port, credentials);
@@ -44,7 +50,10 @@ try {
 }
 ```
 
-The listener is bound to the supplied concrete local IPv4/IPv6 address, or by default the address selected by the OS route to the receiver. It never binds all interfaces by default. The receiver must be able to reach that LAN address. The random URL is a LAN bearer capability: do not log or share it. It serves only that opened file (not its directory) with GET/HEAD and one byte range; it does not transcode, add TLS/authentication, or make unsupported codecs playable.
+The listener binds the supplied concrete local IPv4/IPv6 address or the interface
+selected by the OS route to the receiver. The random URL grants access on the LAN:
+do not log or share it. GET/HEAD serve only the generated playlist and segments or
+the original file (with single-range support). Unsupported codecs are not converted.
 
 The listener remains available while the receiver reports `loading`/`idle`, because that can be startup or re-fetching rather than completion. It is shut down on `close()`, playback/setup failure, listener/read errors, or a receiver-confirmed `stopped` state. If the receiver never confirms completion, the caller owns the session and must call `close()`.
 
@@ -64,7 +73,7 @@ The implementation uses same-socket HAP verification, NTP/event SETUP, feedback,
 **Progressive MP4 does not play on Apple TV HD (AppleTV5,3) or Apple TV 4K 1st gen (AppleTV6,2) on
 tvOS 26.6 (23L773). HLS plays.** Measured on both TVs in October 2026:
 
-- With `playFile`, the TV fetches the whole file (`Range: bytes=0-1`, then the rest) and makes the
+- With `playFile` in direct mode, the TV fetches the whole file (`Range: bytes=0-1`, then the rest) and makes the
   item current, but `playbackInfo` stays `readyToPlay: false` and the screen stays black. H.264
   Main/High with AAC-LC and faststart MP4s all behave the same, and so does `video/mp4` instead of
   `application/octet-stream`.

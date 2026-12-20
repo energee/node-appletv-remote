@@ -469,7 +469,7 @@ describe('AirPlay URL playback', () => {
   });
   it('owns the CLI file server through range fetches and closes it on interruption', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'atv-cli-local-media-'));
-    const path = join(directory, 'a movie with spaces.mp4');
+    const path = join(directory, 'a movie with spaces.bin');
     const fake = await receiver();
     const playback = new Playback('127.0.0.1', fake.port, fake.credentials);
     const controller = new AbortController();

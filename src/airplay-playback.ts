@@ -6,11 +6,12 @@ import { pipeline } from 'node:stream/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { lookup } from 'node:dns/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { extname, join } from 'node:path';
 import { isIP, isIPv6, type Socket } from 'node:net';
 import bplistCreator from 'bplist-creator';
 import { parseBuffer } from 'bplist-parser';
 import { connectSocket, hostForURL, parseHTTPMessage, type ParsedHTTP } from './connection.js';
+import { openLocalHls } from './local-hls.js';
 import { PairVerify } from './auth/pair-verify.js';
 import type { HAPCredentials } from './auth/types.js';
 import { HAPSession } from './util/hap-session.js';
@@ -41,6 +42,8 @@ export interface AirPlayPlaybackOptions {
 
 /** Controls the temporary, single-file HTTP listener created by {@link AirPlayPlaybackSession.playFile}. */
 export interface AirPlayFilePlaybackOptions extends AirPlayPlaybackOptions {
+  /** MP4 video defaults to HLS remuxing via FFmpeg. Use direct to serve the original bytes. */
+  delivery?: 'hls' | 'direct';
   /** Concrete local IPv4 or IPv6 address to advertise and bind. Defaults to the route to the receiver. */
   address?: string;
 }
@@ -237,7 +240,7 @@ export class AirPlayPlaybackSession {
   private readonly dacp = randomBytes(8).toString('hex');
   private readonly rtspId = Math.floor(Math.random() * 0xffffffff);
   private failure?: Error;
-  private localFile?: LocalFileServer;
+  private localFile?: LocalFileServer | Awaited<ReturnType<typeof openLocalHls>>;
 
 
   constructor(private host: string, private port: number, private credentials: HAPCredentials) {}
@@ -253,13 +256,18 @@ export class AirPlayPlaybackSession {
     try {
       const address = options.address ?? await routedAddress(this.host, this.port);
       if (address.includes('%') || !isIP(address) || address === '0.0.0.0' || (isIP(address) === 6 && /^[.:0]+$/.test(address))) throw new Error('Local media address must be a concrete unscoped IP address');
-      const localFile = await LocalFileServer.open(path, address, error => this.fail(error), this.cancellation.signal);
-      this.localFile = localFile;
+      const hls = options.delivery ? options.delivery === 'hls' : extname(path).toLowerCase() === '.mp4';
+      const signal = this.cancellation.signal;
+      const onError = (error: Error) => this.fail(error);
+      this.localFile = hls
+        ? await openLocalHls(path, address, signal, onError)
+        : await LocalFileServer.open(path, address, onError, signal);
+      signal.throwIfAborted();
       this.started = false;
-      await this.playUrl(localFile.url, position, options);
+      await this.playUrl(this.localFile.url, position, options);
     } catch (error) {
       if (!this.closed) this.started = false;
-      this.localFile?.close(); this.localFile = undefined;
+      await this.localFile?.close(); this.localFile = undefined;
       throw error;
     }
   }
@@ -418,7 +426,7 @@ export class AirPlayPlaybackSession {
       const state = received === 'playing' || received === 'paused' ? received : 'idle';
       if (received === 'stopped') {
         this.pushedState = 'stopped';
-        this.localFile?.close();
+        this.closeLocalFile();
       }
       if (info.rate !== undefined && (typeof info.rate !== 'number' || !Number.isFinite(info.rate))) throw new Error('Invalid playback rate');
       return { state, duration: cmTime(info.duration), position: cmTime(info.position), rate: info.rate as number | undefined };
@@ -439,7 +447,7 @@ export class AirPlayPlaybackSession {
     }
     else if (event.type === 'playbackState' && typeof event.name === 'string') {
       this.pushedState = event.name;
-      if (event.name === 'stopped') this.localFile?.close();
+      if (event.name === 'stopped') this.closeLocalFile();
       if (event.name === 'playing' || event.name === 'paused') {
         this.playbackStarted = true;
         this.startupWaiter?.resolve();
@@ -455,6 +463,11 @@ export class AirPlayPlaybackSession {
       { 'X-Apple-ProtocolVersion': '1', 'X-Apple-Session-ID': this.sessionId, 'X-Apple-StreamID': this.streamId });
   }
 
+  private closeLocalFile(): void {
+    this.localFile?.close()?.catch(error => { this.failure ??= error; });
+    this.localFile = undefined;
+  }
+
   /** Stop by closing the dedicated connection; idempotent. */
   close(): void {
     this.closed = true;
@@ -467,7 +480,7 @@ export class AirPlayPlaybackSession {
     this.startupWaiter?.reject(reason);
     for (const waiter of this.infoWaiters.values()) waiter.reject(reason);
     this.infoWaiters.clear();
-    this.localFile?.close(); this.localFile = undefined;
+    this.closeLocalFile();
     this.socket?.destroy(); this.events?.destroy();
     this.socket = undefined; this.events = undefined;
     this.cancelTimingBind?.(); this.cancelTimingBind = undefined;
