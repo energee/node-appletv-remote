@@ -238,6 +238,7 @@ export class AirPlayPlaybackSession {
   private readonly rtspId = Math.floor(Math.random() * 0xffffffff);
   private failure?: Error;
   private localFile?: LocalFileServer;
+  private pausedSeek?: MediaTime;
 
 
   constructor(private host: string, private port: number, private credentials: HAPCredentials) {}
@@ -382,12 +383,23 @@ export class AirPlayPlaybackSession {
     try {
       const { state, rate } = await this.getStatus();
       if (state === 'idle' || this.pushedState === 'stopped') throw new Error('Playback item is not ready to seek');
+      this.pausedSeek = state === 'paused' ? time : undefined;
       await this.sendSeek(this.itemId, time, state === 'playing' ? rate : undefined);
     } finally {
       this.seeking = false;
     }
   }
 
+  // tvOS can show the requested frame while paused, then resume from the pre-seek
+  // position on a remote Play. Only correct an observed rollback, once per seek.
+  private async checkResume(time: MediaTime): Promise<void> {
+    const { position, state, rate } = await this.getStatus();
+    if (this.closed || this.pausedSeek !== time || state !== 'playing') return;
+    this.pausedSeek = undefined;
+    if (position !== undefined && Math.abs(position - time.value / time.timescale) > 1 && this.itemId) {
+      await this.sendSeek(this.itemId, time, rate);
+    }
+  }
   private async sendSeek(uuid: string, time: MediaTime, rate?: number): Promise<void> {
     try {
       await this.command({ type: 'seek', time, item: { uuid }, SeekID: ++this.seekId });
@@ -437,6 +449,9 @@ export class AirPlayPlaybackSession {
     else if (event.type === 'playbackState' && typeof event.name === 'string') {
       this.pushedState = event.name;
       if (event.name === 'stopped') this.localFile?.close();
+      if (event.name === 'playing' && this.pausedSeek) {
+        void this.checkResume(this.pausedSeek).catch(error => this.fail(error));
+      }
       if (event.name === 'playing' || event.name === 'paused') {
         this.playbackStarted = true;
         this.startupWaiter?.resolve();

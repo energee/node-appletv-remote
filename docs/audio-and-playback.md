@@ -86,7 +86,9 @@ to reject boundedly if the receiver never confirms startup.
 current playing or paused item. It checks `getStatus()` first, rejects while idle,
 and re-sends a positive playing rate after the seek unless a pause or stop was observed.
 Wait for each seek to finish before requesting another; overlapping seeks reject.
-It neither requeues the URL nor restarts a paused item. Check subsequent `getStatus()`
+It neither requeues the URL nor restarts a paused item. When the receiver reports
+resumed playback, the sender checks for a rollback to the old position and corrects
+it once. Check subsequent `getStatus()`
 positions: HTTP success alone does not mean the playhead moved.
 
 On tvOS 26.6, earlier unscoped `seek` and `seekToTime` requests returned 200 without
