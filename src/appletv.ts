@@ -609,7 +609,15 @@ export class AppleTV extends EventEmitter {
   /** MRP SendCommand media commands; Companion-only sessions use `_mcc`. */
   async play(): Promise<void> { await this.controlMedia('play', 1, 1); }
   async pause(): Promise<void> { await this.controlMedia('pause', 2, 2); }
-  async stop(): Promise<void> { await this.sendMediaCommand(4); }
+  async stop(): Promise<void> {
+    const receiver = this.receivers.get(this.requireConnection());
+    const owner = receiver && localPlayback(receiver);
+    if (owner && this.nowPlaying.appBundleIdentifier === 'com.apple.TVAirPlay') {
+      owner.close();
+      return;
+    }
+    await this.sendMediaCommand(Command.Stop);
+  }
   async next(): Promise<void> { await this.controlMedia('next', 5, 3); }
   async previous(): Promise<void> { await this.controlMedia('previous', 6, 4); }
 

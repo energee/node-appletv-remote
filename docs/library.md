@@ -276,7 +276,9 @@ context, not an independent rejection gate. Explicit
 nonzero envelope `errorCode` also rejects; an absent `sendError` or an absent
 `SendCommandResult` extension both count as success (NoError). A single `playPause` tap
 uses MRP TogglePlayPause. For a locally owned AirPlay video on the same authenticated
-receiver, Companion-only toggle reads the sender's status and issues Play or Pause.
+receiver, Companion-only toggle reads the sender's status and issues Play or Pause;
+MRP `stop()` closes the local sender when AirPlay is the current app. External senders
+remain in control of their own queues: tvOS may pause instead of ending them.
 HID keys (including double taps and holds) only report successful writes, not
 device acknowledgments. Correct concurrent result matching depends on the MRP
 transport's request correlation.

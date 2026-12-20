@@ -69,14 +69,16 @@ beforeEach(() => {
 });
 
 describe('operation policy', () => {
-  it('sends an actual MRP toggle', async () => {
+  it('sends an actual MRP toggle and retains stop for an external player', async () => {
     const session = new DeviceSession(device, { credentials: { airplay: keys } });
     await session.connect();
     try {
       await session.sendKeyCommand(Key.PlayPause);
+      await session.execute('stop');
       const commands = await Promise.all(state.mrp[0].bytes.map(bytes => MRPMessage.decode(bytes)));
       expect(commands).toMatchObject([
         { '.sendCommandMessage': { command: 3 } },
+        { '.sendCommandMessage': { command: 4 } },
       ]);
     } finally { await session.close(); }
   });
