@@ -877,7 +877,7 @@ export class AppleTV extends EventEmitter {
         throw new Error('Artwork reply does not match the selected player/item');
       }
       return item;
-    });
+    }, item => this.playerState.matchesCurrentArtworkMetadata(item));
   }
 
   // --- Type-safe key command ---
@@ -1358,7 +1358,10 @@ export class AppleTV extends EventEmitter {
     this.nowPlaying = this.playerState.snapshot();
     const info = this.nowPlaying;
     const item = this.playerState.currentItemIdentifier;
-    this.artworkCache.select(item ? JSON.stringify([info.appBundleIdentifier, info.playerIdentifier, item]) : undefined);
+    this.artworkCache.select(
+      item ? JSON.stringify([info.appBundleIdentifier, info.playerIdentifier, item]) : undefined,
+      this.playerState.currentArtworkRevision,
+    );
     this.emit('nowPlaying', this.nowPlaying);
     this.emit('featureAvailability');
   }

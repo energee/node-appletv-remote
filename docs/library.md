@@ -401,7 +401,7 @@ The opaque ID is scoped to device/item and the advertised artwork identifier,
 falling back to the image bytes. Each client keeps at most eight device-artwork
 entries and 16 MiB, keyed by selected app/player/item and requested dimensions;
 individual images are capped at 4 MiB. Unknown-item results, misses and URL results
-are not cached. Item changes and disconnect clear the cache; disconnect also
+are not cached. Item changes, track metadata updates and disconnect clear the cache; disconnect also
 cancels pending artwork operations. Returned buffers are independent of cached
 storage. Abort stops waiting and prevents fallback/cache insertion; an already-sent
 MRP queue request may still finish in the transport.

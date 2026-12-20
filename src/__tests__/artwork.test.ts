@@ -111,6 +111,151 @@ describe('current-item artwork', () => {
     expect(load).toHaveBeenCalledOnce();
   });
 
+  it('rejects a pending cover when metadata changes away and back for the same item', async () => {
+    const cache = selectedCache();
+    cache.select('track', 'original');
+    let resolve!: (item: Record<string, unknown>) => void;
+    const pending = cache.request('device', {}, () => new Promise(value => { resolve = value; }), () => true);
+    cache.select('track', 'replacement');
+    cache.select('track', 'original');
+    resolve({ artworkData: png() });
+    await expect(pending).rejects.toThrow('item changed');
+  });
+
+  it.each([
+    { route: 'queue', field: 'title', value: 'New title' },
+    { route: 'item', field: 'title', value: 'New title' },
+    { route: 'item', field: 'trackArtistName', value: 'New artist' },
+    { route: 'item', field: 'albumName', value: 'New album' },
+    { route: 'item', field: 'artworkIdentifier', value: 'New artwork' },
+    { route: 'item', field: 'artworkURL', value: 'https://example.com/new.png' },
+    { route: 'item', field: 'artworkAvailable', value: false },
+    { route: 'direct', field: 'title', value: 'New title' },
+    { route: 'direct', field: 'trackArtistName', value: 'New artist' },
+    { route: 'direct', field: 'albumName', value: 'New album' },
+  ])('refreshes every cached size after $route metadata changes $field on the same item', async ({ route, field, value }) => {
+    const atv = new AppleTV({ name: 'test', address: '192.0.2.1', port: 7000, deviceId: 'device', model: 'AppleTV6,2' });
+    const internals = atv as unknown as { connection: { close(): void }; handleMRPMessage(message: Record<string, unknown>): void };
+    internals.connection = { close: vi.fn() };
+    let metadata = { title: 'Old title', trackArtistName: 'Old artist', albumName: 'Old album',
+      artworkIdentifier: 'same-artwork', artworkURL: 'https://example.com/old.png', artworkAvailable: true };
+    let cover = png();
+    const state = () => ({ type: MessageType.SetState, '.setStateMessage': {
+      playbackQueue: { contentItems: [{ identifier: 'same-item', metadata, artworkData: cover }] },
+    } });
+    internals.handleMRPMessage(state());
+    const queue = vi.spyOn(atv, 'requestPlaybackQueue').mockImplementation(async () => {
+      const response = state();
+      internals.handleMRPMessage(response);
+      return response;
+    });
+    try {
+      const original = await atv.requestArtworkInfo();
+      expect(original!.bytes).toEqual(cover);
+      expect(await atv.requestArtwork(100)).toEqual(cover);
+      expect(await atv.requestArtwork()).toEqual(cover);
+      expect(queue).toHaveBeenCalledTimes(2);
+      metadata = { ...metadata, [field]: value };
+      cover = png();
+      cover.writeUInt32BE(300, 16);
+      if (route === 'queue') internals.handleMRPMessage(state());
+      else if (route === 'item') internals.handleMRPMessage({ type: MessageType.UpdateContentItem, '.updateContentItemMessage': {
+        contentItems: [{ identifier: 'same-item', metadata: { [field]: value } }],
+      } });
+      else {
+        const directField = field === 'trackArtistName' ? 'artist' : field === 'albumName' ? 'album' : field;
+        internals.handleMRPMessage({ type: MessageType.SetState, '.setStateMessage': { nowPlayingInfo: { [directField]: value } } });
+      }
+      for (const width of [400, 100]) {
+        const refreshed = await atv.requestArtworkInfo({ width });
+        expect(refreshed!.bytes).toEqual(cover);
+        expect(refreshed!.id).not.toBe(original!.id);
+        expect(await atv.requestArtwork(width)).toEqual(cover);
+      }
+      expect(queue).toHaveBeenCalledTimes(4);
+    } finally { await atv.close(); }
+  });
+
+  it('accepts metadata introduced by its own artwork reply and caches the resulting revision', async () => {
+    const atv = new AppleTV({ name: 'test', address: '192.0.2.1', port: 7000, deviceId: 'device', model: 'AppleTV6,2' });
+    const internals = atv as unknown as { connection: { close(): void }; handleMRPMessage(message: Record<string, unknown>): void };
+    internals.connection = { close: vi.fn() };
+    internals.handleMRPMessage({ type: MessageType.SetState, '.setStateMessage': {
+      playbackQueue: { contentItems: [{ identifier: 'same-item' }] },
+    } });
+    const queue = vi.spyOn(atv, 'requestPlaybackQueue').mockImplementation(async () => {
+      const response = { type: MessageType.SetState, '.setStateMessage': { playbackQueue: {
+        contentItems: [{ identifier: 'same-item', metadata: { title: 'Title', artworkIdentifier: 'cover' }, artworkData: png() }],
+      } } };
+      internals.handleMRPMessage(response);
+      return response;
+    });
+    try {
+      expect(await atv.requestArtwork()).toEqual(png());
+      expect(await atv.requestArtwork()).toEqual(png());
+      expect(queue).toHaveBeenCalledOnce();
+      expect(await atv.requestArtwork(100)).toEqual(png());
+      expect(await atv.requestArtwork()).toEqual(png());
+      expect(queue).toHaveBeenCalledTimes(2);
+    } finally { await atv.close(); }
+  });
+
+  it('rejects an old in-flight cover after a same-item metadata update without repopulating any size', async () => {
+    const atv = new AppleTV({ name: 'test', address: '192.0.2.1', port: 7000, deviceId: 'device', model: 'AppleTV6,2' });
+    const internals = atv as unknown as { connection: { close(): void }; handleMRPMessage(message: Record<string, unknown>): void };
+    internals.connection = { close: vi.fn() };
+    const oldState = { type: MessageType.SetState, '.setStateMessage': { playbackQueue: {
+      contentItems: [{ identifier: 'same-item', metadata: { title: 'Old' }, artworkData: png() }],
+    } } };
+    internals.handleMRPMessage(oldState);
+    const queue = vi.spyOn(atv, 'requestPlaybackQueue').mockResolvedValue(oldState);
+    try {
+      await atv.requestArtwork();
+      let resolve!: (response: Record<string, unknown>) => void;
+      queue.mockImplementationOnce(() => new Promise(value => { resolve = value; }));
+      const pending = atv.requestArtwork(100);
+      internals.handleMRPMessage({ type: MessageType.UpdateContentItem, '.updateContentItemMessage': {
+        contentItems: [{ identifier: 'same-item', metadata: { title: 'New' } }],
+      } });
+      resolve(oldState);
+      await expect(pending).rejects.toThrow('item changed');
+      const cover = png();
+      cover.writeUInt32BE(300, 16);
+      queue.mockResolvedValue({ '.setStateMessage': { playbackQueue: {
+        contentItems: [{ identifier: 'same-item', metadata: { title: 'New' }, artworkData: cover }],
+      } } });
+      expect(await atv.requestArtwork(100)).toEqual(cover);
+      expect(await atv.requestArtwork()).toEqual(cover);
+      expect(queue).toHaveBeenCalledTimes(4);
+    } finally { await atv.close(); }
+  });
+
+  it('keeps cached covers through timing, playback-state, and inactive-player updates', async () => {
+    const atv = new AppleTV({ name: 'test', address: '192.0.2.1', port: 7000, deviceId: 'device', model: 'AppleTV6,2' });
+    const internals = atv as unknown as { connection: { close(): void }; handleMRPMessage(message: Record<string, unknown>): void };
+    internals.connection = { close: vi.fn() };
+    const state = { type: MessageType.SetState, '.setStateMessage': { playbackQueue: {
+      contentItems: [{ identifier: 'same-item', metadata: { title: 'Title' }, artworkData: png() }],
+    } } };
+    internals.handleMRPMessage(state);
+    const queue = vi.spyOn(atv, 'requestPlaybackQueue').mockResolvedValue(state);
+    try {
+      await atv.requestArtwork();
+      internals.handleMRPMessage({ type: MessageType.SetState, '.setStateMessage': {
+        playbackState: 2, nowPlayingInfo: { elapsedTime: 30, timestamp: 1000, playbackRate: 0 },
+      } });
+      internals.handleMRPMessage({ type: MessageType.UpdateContentItem, '.updateContentItemMessage': {
+        contentItems: [{ identifier: 'same-item', metadata: { elapsedTime: 30, elapsedTimeTimestamp: 1000, playbackRate: 0 } }],
+      } });
+      internals.handleMRPMessage({ type: MessageType.SetState, '.setStateMessage': {
+        playerPath: { player: { identifier: 'inactive' } },
+        playbackQueue: { contentItems: [{ identifier: 'same-item', metadata: { title: 'Other' } }] },
+      } });
+      expect(await atv.requestArtwork()).toEqual(png());
+      expect(queue).toHaveBeenCalledOnce();
+    } finally { await atv.close(); }
+  });
+
   it('requests and returns the selected queue item rather than the first item', async () => {
     const atv = new AppleTV({ name: 'test', address: '192.0.2.1', port: 7000, deviceId: 'device', model: 'AppleTV6,2' });
     const internals = atv as unknown as { connection: { close(): void }; handleMRPMessage(message: Record<string, unknown>): void };

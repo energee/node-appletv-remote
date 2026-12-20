@@ -12,7 +12,7 @@ export interface ArtworkOptions {
   remote?: RemoteArtworkPolicy;
 }
 export interface ArtworkResult {
-  /** Stable opaque identity, scoped to device/item and the advertised artwork ID or image bytes. */
+  /** Stable opaque identity, scoped to device/item/content revision and the advertised artwork ID or image bytes. */
   id: string;
   bytes: Buffer;
   mimeType: string;
@@ -72,13 +72,17 @@ export class ArtworkCache {
   private readonly entries = new Map<string, ArtworkResult>();
   private bytes = 0;
   private scope?: string;
+  private revision?: string;
   private generation = 0;
+  private selectionGeneration = 0;
   private lifetime = new AbortController();
 
-  /** Scope includes the selected app/player/item. No known item means no cache reuse. */
-  select(scope: string | undefined): void {
-    if (scope === this.scope) return;
+  /** Scope identifies the player/item; revision tracks its content and advertised artwork metadata. */
+  select(scope: string | undefined, revision?: string): void {
+    if (scope === this.scope && revision === this.revision) return;
+    if (scope !== this.scope) this.selectionGeneration++;
     this.scope = scope;
+    this.revision = revision;
     this.generation++;
     this.entries.clear();
     this.bytes = 0;
@@ -88,11 +92,17 @@ export class ArtworkCache {
     this.lifetime.abort(new Error('Artwork connection closed'));
     this.lifetime = new AbortController();
     this.scope = undefined;
+    this.revision = undefined;
     this.entries.clear();
     this.bytes = 0;
   }
 
-  async request(deviceId: string, options: ArtworkOptions, load: (width: number, height: number) => Promise<Record<string, unknown> | undefined>): Promise<ArtworkResult | null> {
+  async request(
+    deviceId: string,
+    options: ArtworkOptions,
+    load: (width: number, height: number) => Promise<Record<string, unknown> | undefined>,
+    matchesCurrentMetadata?: (item: Record<string, unknown>) => boolean,
+  ): Promise<ArtworkResult | null> {
     const width = options.width ?? 400, height = options.height ?? 400;
     if (![width, height].every(value => Number.isSafeInteger(value) && value >= 0)) throw new RangeError('Artwork size must be a non-negative integer');
     if (options.remote) validateRemoteArtworkPolicy(options.remote);
@@ -107,7 +117,9 @@ export class ArtworkCache {
       return { ...cached, bytes: Buffer.from(cached.bytes) };
     }
     const initialScope = this.scope;
+    const initialRevision = this.revision;
     const initialGeneration = this.generation;
+    const initialSelection = this.selectionGeneration;
     // Node 20 does not provide Promise.withResolvers.
     let abort!: () => void;
     const cancelled = new Promise<never>((_resolve, reject) => {
@@ -117,7 +129,12 @@ export class ArtworkCache {
     try {
       const item = await Promise.race([load(width, height), cancelled]);
       signal.throwIfAborted();
-      if (initialScope !== undefined && initialGeneration !== this.generation) throw new Error('Artwork item changed during request');
+      if (initialScope !== undefined && initialGeneration !== this.generation) {
+        // A queue reply can enrich the selected item's metadata itself. Accept it only
+        // when it matches the new revision and the player/item never changed.
+        if (initialSelection !== this.selectionGeneration || initialRevision === this.revision ||
+          !item || !matchesCurrentMetadata?.(item)) throw new Error('Artwork item changed during request');
+      }
       const loadedGeneration = this.generation;
       if (!item) return null;
       const metadata = item.metadata && typeof item.metadata === 'object' ? item.metadata as Record<string, unknown> : {};
@@ -138,7 +155,7 @@ export class ArtworkCache {
         const value = item[dimension === 'width' ? 'artworkDataWidth' : 'artworkDataHeight'] ?? metadata[dimension === 'width' ? 'artworkDataWidth' : 'artworkDataHeight'];
         if (info[dimension] === undefined && typeof value === 'number' && Number.isSafeInteger(value) && value > 0) info[dimension] = value;
       }
-      const identity = createHash('sha256').update(JSON.stringify([deviceId, this.scope, item.identifier]));
+      const identity = createHash('sha256').update(JSON.stringify([deviceId, this.scope, this.revision, item.identifier]));
       if (typeof metadata.artworkIdentifier === 'string' && metadata.artworkIdentifier) identity.update(metadata.artworkIdentifier);
       else identity.update(bytes);
       const result: ArtworkResult = { id: identity.digest('hex'), bytes, ...info, source };
