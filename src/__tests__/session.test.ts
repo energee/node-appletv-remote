@@ -69,6 +69,18 @@ beforeEach(() => {
 });
 
 describe('operation policy', () => {
+  it('sends an actual MRP toggle', async () => {
+    const session = new DeviceSession(device, { credentials: { airplay: keys } });
+    await session.connect();
+    try {
+      await session.sendKeyCommand(Key.PlayPause);
+      const commands = await Promise.all(state.mrp[0].bytes.map(bytes => MRPMessage.decode(bytes)));
+      expect(commands).toMatchObject([
+        { '.sendCommandMessage': { command: 3 } },
+      ]);
+    } finally { await session.close(); }
+  });
+
   it('prefers MRP media and MRP power in a mixed session', async () => {
     const session = new DeviceSession(device, { credentials: { airplay: keys, companion: keys } });
     await session.connect();

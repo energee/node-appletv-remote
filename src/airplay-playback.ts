@@ -11,6 +11,7 @@ import { isIP, isIPv6, type Socket } from 'node:net';
 import bplistCreator from 'bplist-creator';
 import { parseBuffer } from 'bplist-parser';
 import { connectSocket, hostForURL, parseHTTPMessage, type ParsedHTTP } from './connection.js';
+import { ownPlayback } from './local-playback.js';
 import { PairVerify } from './auth/pair-verify.js';
 import type { HAPCredentials } from './auth/types.js';
 import { HAPSession } from './util/hap-session.js';
@@ -238,6 +239,7 @@ export class AirPlayPlaybackSession {
   private readonly rtspId = Math.floor(Math.random() * 0xffffffff);
   private failure?: Error;
   private localFile?: LocalFileServer;
+  private releaseOwner?: () => void;
 
 
   constructor(private host: string, private port: number, private credentials: HAPCredentials) {}
@@ -416,7 +418,10 @@ export class AirPlayPlaybackSession {
       const received = info.playbackState ?? 'loading';
       if (typeof received !== 'string' || !['loading', 'playing', 'paused', 'stopped'].includes(received)) throw new Error('Invalid playback state');
       const state = received === 'playing' || received === 'paused' ? received : 'idle';
-      if (received === 'stopped') this.localFile?.close();
+      if (received === 'stopped') {
+        this.pushedState = 'stopped';
+        this.endItem();
+      }
       if (info.rate !== undefined && (typeof info.rate !== 'number' || !Number.isFinite(info.rate))) throw new Error('Invalid playback rate');
       return { state, duration: cmTime(info.duration), position: cmTime(info.position), rate: info.rate as number | undefined };
     } catch (error) { this.fail(error as Error); throw error; }
@@ -436,8 +441,9 @@ export class AirPlayPlaybackSession {
     }
     else if (event.type === 'playbackState' && typeof event.name === 'string') {
       this.pushedState = event.name;
-      if (event.name === 'stopped') this.localFile?.close();
+      if (event.name === 'stopped') this.endItem();
       if (event.name === 'playing' || event.name === 'paused') {
+        this.releaseOwner ??= ownPlayback(this.credentials.serverLTPK, this);
         this.playbackStarted = true;
         this.startupWaiter?.resolve();
       } else if (event.name === 'stopped' && this.startupWaiter) {
@@ -452,6 +458,13 @@ export class AirPlayPlaybackSession {
       { 'X-Apple-ProtocolVersion': '1', 'X-Apple-Session-ID': this.sessionId, 'X-Apple-StreamID': this.streamId });
   }
 
+  private endItem(): void {
+    this.releaseOwner?.();
+    this.releaseOwner = undefined;
+    this.localFile?.close();
+    this.localFile = undefined;
+  }
+
   /** Stop by closing the dedicated connection; idempotent. */
   close(): void {
     this.closed = true;
@@ -464,7 +477,7 @@ export class AirPlayPlaybackSession {
     this.startupWaiter?.reject(reason);
     for (const waiter of this.infoWaiters.values()) waiter.reject(reason);
     this.infoWaiters.clear();
-    this.localFile?.close(); this.localFile = undefined;
+    this.endItem();
     this.socket?.destroy(); this.events?.destroy();
     this.socket = undefined; this.events = undefined;
     this.cancelTimingBind?.(); this.cancelTimingBind = undefined;
