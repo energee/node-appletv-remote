@@ -249,6 +249,8 @@ export class AppleTV extends EventEmitter {
 
   /** Advertised command: missing = unsupported, disabled = temporarily unavailable. */
   featureAvailability(feature: Feature): FeatureAvailability {
+    // A local sender can always tear down its own queue, even when tvOS omits Stop.
+    if (feature === 'stop' && this.localAirPlayOwner()) return 'supported';
     const commands: Partial<Record<Feature, Command>> = {
       play: Command.Play, pause: Command.Pause, stop: Command.Stop,
       next: Command.NextTrack, previous: Command.PreviousTrack,
@@ -609,10 +611,15 @@ export class AppleTV extends EventEmitter {
   /** MRP SendCommand media commands; Companion-only sessions use `_mcc`. */
   async play(): Promise<void> { await this.controlMedia('play', 1, 1); }
   async pause(): Promise<void> { await this.controlMedia('pause', 2, 2); }
+  private localAirPlayOwner() {
+    if (!this.connection || this.nowPlaying.appBundleIdentifier !== 'com.apple.TVAirPlay') return;
+    const receiver = this.receivers.get(this.connection);
+    return receiver && localPlayback(receiver);
+  }
+
   async stop(): Promise<void> {
-    const receiver = this.receivers.get(this.requireConnection());
-    const owner = receiver && localPlayback(receiver);
-    if (owner && this.nowPlaying.appBundleIdentifier === 'com.apple.TVAirPlay') {
+    const owner = this.localAirPlayOwner();
+    if (owner) {
       owner.close();
       return;
     }

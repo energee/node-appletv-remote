@@ -2,6 +2,8 @@
 import type { EventEmitter } from 'node:events';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DeviceSession } from '../session.js';
+import { AirPlayPlaybackSession } from '../airplay-playback.js';
+import { ownPlayback } from '../local-playback.js';
 import { MRPMessage, MessageType } from '../mrp/messages.js';
 import { Key, PowerState } from '../appletv.js';
 import type { DiscoveredDeviceInfo } from '../discovery.js';
@@ -69,6 +71,34 @@ beforeEach(() => {
 });
 
 describe('operation policy', () => {
+  it('ends only the matching AirPlay owner even when the app omits Stop', async () => {
+    const session = new DeviceSession(device, { credentials: { airplay: keys } });
+    const owner = new AirPlayPlaybackSession(device.address, device.port, keys);
+    const close = vi.spyOn(owner, 'close');
+    await session.connect();
+    const release = ownPlayback(keys.serverLTPK, owner);
+    try {
+      const select = (bundleIdentifier: string) => {
+        const client = { bundleIdentifier };
+        state.mrp[0].emit('mrp-message', { type: MessageType.SetState, '.setStateMessage': {
+          playerPath: { client, player: { identifier: 'MediaRemote-DefaultPlayer' } },
+          nowPlayingInfo: { title: 'Video' }, supportedCommands: { supportedCommands: [] },
+        } });
+        state.mrp[0].emit('mrp-message', { type: MessageType.SetNowPlayingClient, '.setNowPlayingClientMessage': { client } });
+      };
+      select('another.app');
+      await expect(session.execute('stop')).rejects.toThrow('No usable control transport');
+      expect(close).not.toHaveBeenCalled();
+      select('com.apple.TVAirPlay');
+      expect(session.featureAvailability('stop')).toBe('supported');
+      await session.execute('stop');
+      expect(close).toHaveBeenCalledOnce();
+      expect(state.mrp[0].bytes).toHaveLength(0);
+      release();
+      expect(session.featureAvailability('stop')).toBe('unsupported');
+    } finally { release(); await session.close(); }
+  });
+
   it('sends an actual MRP toggle and retains stop for an external player', async () => {
     const session = new DeviceSession(device, { credentials: { airplay: keys } });
     await session.connect();
