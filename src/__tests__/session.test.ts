@@ -2,6 +2,8 @@
 import type { EventEmitter } from 'node:events';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DeviceSession } from '../session.js';
+import { AirPlayPlaybackSession } from '../airplay-playback.js';
+import { ownPlayback } from '../local-playback.js';
 import { MRPMessage, MessageType } from '../mrp/messages.js';
 import { Key, PowerState } from '../appletv.js';
 import type { DiscoveredDeviceInfo } from '../discovery.js';
@@ -79,6 +81,25 @@ describe('operation policy', () => {
         { '.sendCommandMessage': { command: 3 } },
       ]);
     } finally { await session.close(); }
+  });
+
+  it('toggles from live sender status and never dispatches after an ownership change', async () => {
+    const session = new DeviceSession(device, { credentials: { companion: keys } });
+    const owner = new AirPlayPlaybackSession(device.address, device.port, keys);
+    const release = ownPlayback(keys.serverLTPK, owner);
+    const status = vi.spyOn(owner, 'getStatus')
+      .mockResolvedValueOnce({ state: 'playing' })
+      .mockResolvedValueOnce({ state: 'paused' })
+      .mockImplementationOnce(async () => { release(); return { state: 'playing' }; });
+    await session.connect();
+    try {
+      await session.execute('playPause');
+      await session.execute('playPause');
+      await expect(session.execute('playPause')).rejects.toThrow('changed during toggle');
+      const requests = state.companion[0].requests;
+      expect(requests.filter(([id]) => id === '_mcc').map(([, fields]) => fields.get('_mcc'))).toEqual([2, 1]);
+      expect(requests.some(([id]) => id === '_hidC')).toBe(false);
+    } finally { status.mockRestore(); release(); await session.close(); }
   });
 
   it('prefers MRP media and MRP power in a mixed session', async () => {

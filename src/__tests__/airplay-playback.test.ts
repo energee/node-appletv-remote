@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import bplistCreator from 'bplist-creator';
 import { parseBuffer } from 'bplist-parser';
 import * as api from '../index.js';
+import { localPlayback } from '../local-playback.js';
 import { tlvEncode, tlvDecode, TlvTag } from '../util/tlv.js';
 import { encryptChaCha20, decryptChaCha20, hkdfSha512 } from '../util/crypto.js';
 import { HAPSession } from '../util/hap-session.js';
@@ -431,6 +432,28 @@ describe('AirPlay URL playback', () => {
     try { await playback.playUrl('https://example.org/movie.mp4'); expect(await playback.getStatus()).toEqual({ state, rate: 0 }); }
     finally { playback.close(); await fake.close(); }
   });
+  it('recognizes status-only playback and never revives a stopped owner on delayed events', async () => {
+    const fake = await receiver({ holdStatus: true });
+    const playback = new Playback('127.0.0.1', fake.port, fake.credentials);
+    const key = fake.credentials.serverLTPK;
+    try {
+      await playback.playUrl('https://example.org/movie.m3u8');
+      const status = playback.getStatus();
+      await vi.waitFor(() => expect(fake.commands.at(-1)?.type).toBe('playbackInfo'));
+      fake.push({ kind: 'response', messageID: fake.commands.at(-1)!.messageID, info: { playbackState: 'playing' } });
+      await status;
+      expect(localPlayback(key)).toBe(playback);
+      fake.push({ type: 'playbackState', name: 'stopped' });
+      fake.push({ type: 'playbackState', name: 'playing' });
+      const late = playback.getStatus();
+      await vi.waitFor(() => expect(fake.commands.filter(c => c.type === 'playbackInfo')).toHaveLength(2));
+      fake.push({ kind: 'response', messageID: fake.commands.at(-1)!.messageID, info: { playbackState: 'playing' } });
+      await late;
+      expect(playback.state).toBe('stopped');
+      expect(localPlayback(key)).toBeUndefined();
+    } finally { playback.close(); await fake.close(); }
+  });
+
   it('reports idle while the queued item is not ready (no playbackState yet, as tvOS sends at startup)', async () => {
     const fake = await receiver({ info: { readyToPlay: false, item: { uuid: 'ITEM' } } }); const playback = new Playback('127.0.0.1', fake.port, fake.credentials);
     try { await playback.playUrl('https://example.org/movie.mp4'); expect(await playback.getStatus()).toEqual({ state: 'idle' }); }

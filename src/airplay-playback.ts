@@ -418,11 +418,14 @@ export class AirPlayPlaybackSession {
       const received = info.playbackState ?? 'loading';
       if (typeof received !== 'string' || !['loading', 'playing', 'paused', 'stopped'].includes(received)) throw new Error('Invalid playback state');
       const state = received === 'playing' || received === 'paused' ? received : 'idle';
+      if (info.rate !== undefined && (typeof info.rate !== 'number' || !Number.isFinite(info.rate))) throw new Error('Invalid playback rate');
       if (received === 'stopped') {
         this.pushedState = 'stopped';
         this.endItem();
+      } else if (state !== 'idle' && !this.closed && this.pushedState !== 'stopped') {
+        // Some receivers confirm playback only in a playbackInfo response.
+        this.releaseOwner ??= ownPlayback(this.credentials.serverLTPK, this);
       }
-      if (info.rate !== undefined && (typeof info.rate !== 'number' || !Number.isFinite(info.rate))) throw new Error('Invalid playback rate');
       return { state, duration: cmTime(info.duration), position: cmTime(info.position), rate: info.rate as number | undefined };
     } catch (error) { this.fail(error as Error); throw error; }
     finally { this.infoWaiters.delete(messageID); }
@@ -440,6 +443,8 @@ export class AirPlayPlaybackSession {
       this.fail(new Error(`Playback error ${error?.code ?? 'unknown'} (${error?.domain ?? 'unknown domain'})`));
     }
     else if (event.type === 'playbackState' && typeof event.name === 'string') {
+      // This sender owns one item. A late event cannot revive a finished queue.
+      if (this.closed || this.pushedState === 'stopped') return;
       this.pushedState = event.name;
       if (event.name === 'stopped') this.endItem();
       if (event.name === 'playing' || event.name === 'paused') {
