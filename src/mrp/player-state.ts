@@ -44,7 +44,8 @@ function retain(fields: Payload, names: readonly string[]): Payload {
 
 const DIRECT_FIELDS = ['title', 'artist', 'album', 'duration', 'elapsedTime', 'playbackRate', 'repeatMode', 'shuffleMode', 'timestamp', 'uniqueIdentifier'] as const;
 const ARTWORK_FIELDS = ['artworkIdentifier', 'artworkURL', 'artworkAvailable'] as const;
-const METADATA_FIELDS = ['title', 'duration', 'elapsedTime', 'playbackRate', 'trackArtistName', 'albumArtistName', 'albumName', 'elapsedTimeTimestamp', 'genre', 'contentIdentifier', 'iTunesStoreIdentifier', 'iTunesStoreSubscriptionIdentifier', 'iTunesStoreArtistIdentifier', 'iTunesStoreAlbumIdentifier', 'seriesName', 'mediaType', 'mediaSubType', 'seasonNumber', 'episodeNumber', ...ARTWORK_FIELDS] as const;
+const STORE_ID_FIELDS = ['iTunesStoreIdentifier', 'iTunesStoreSubscriptionIdentifier', 'iTunesStoreArtistIdentifier', 'iTunesStoreAlbumIdentifier'] as const;
+const METADATA_FIELDS = ['title', 'duration', 'elapsedTime', 'playbackRate', 'trackArtistName', 'albumArtistName', 'albumName', 'elapsedTimeTimestamp', 'genre', 'contentIdentifier', ...STORE_ID_FIELDS, 'seriesName', 'mediaType', 'mediaSubType', 'seasonNumber', 'episodeNumber', ...ARTWORK_FIELDS] as const;
 
 /** Content changes can replace a live/RAOP cover without replacing the queue item. */
 function artworkRevision(metadata: Payload = {}, direct: Payload = {}): string {
@@ -55,6 +56,7 @@ function artworkRevision(metadata: Payload = {}, direct: Payload = {}): string {
     value('artist', metadata.trackArtistName ?? metadata.albumArtistName),
     value('album', metadata.albumName),
     metadata.contentIdentifier, metadata.seriesName, metadata.seasonNumber, metadata.episodeNumber,
+    ...STORE_ID_FIELDS.map(field => stableIdentifier(metadata[field])),
     ...ARTWORK_FIELDS.map(field => metadata[field]),
   ]);
 }

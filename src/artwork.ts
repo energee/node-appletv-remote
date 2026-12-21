@@ -117,7 +117,6 @@ export class ArtworkCache {
       return { ...cached, bytes: Buffer.from(cached.bytes) };
     }
     const initialScope = this.scope;
-    const initialRevision = this.revision;
     const initialGeneration = this.generation;
     const initialSelection = this.selectionGeneration;
     // Node 20 does not provide Promise.withResolvers.
@@ -129,11 +128,15 @@ export class ArtworkCache {
     try {
       const item = await Promise.race([load(width, height), cancelled]);
       signal.throwIfAborted();
-      if (initialScope !== undefined && initialGeneration !== this.generation) {
-        // A queue reply can enrich the selected item's metadata itself. Accept it only
-        // when it matches the new revision and the player/item never changed.
-        if (initialSelection !== this.selectionGeneration || initialRevision === this.revision ||
-          !item || !matchesCurrentMetadata?.(item)) throw new Error('Artwork item changed during request');
+      if (initialGeneration !== this.generation) {
+        // A first queue reply may establish the item, or enrich its metadata. More
+        // than one change means an intervening update; a stale reply cannot undo it.
+        const expectedSelection = initialScope === undefined && this.scope !== undefined
+          ? initialSelection + 1 : initialSelection;
+        if (this.generation !== initialGeneration + 1 || expectedSelection !== this.selectionGeneration ||
+          !item || !matchesCurrentMetadata?.(item)) {
+          throw new Error('Artwork item changed during request');
+        }
       }
       const loadedGeneration = this.generation;
       if (!item) return null;
