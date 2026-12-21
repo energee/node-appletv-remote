@@ -408,7 +408,7 @@ describe('AirPlay URL playback', () => {
     } finally { playback.close(); await fake.close(); }
   });
 
-  it.each([5, 36])('checks the paused seek on remote resume at %i seconds', async resumed => {
+  it.each([5, 36, 54])('checks the paused seek on remote resume at %i seconds', async resumed => {
     const info = { playbackState: 'paused', rate: 0, position: { flags: 1, value: 5, timescale: 1 } };
     const fake = await receiver({ info });
     const playback = new Playback('127.0.0.1', fake.port, fake.credentials);
@@ -420,11 +420,35 @@ describe('AirPlay URL playback', () => {
       info.position.value = resumed;
       info.rate = 1;
       fake.push({ type: 'playbackState', name: 'playing' });
+      fake.push({ type: 'playbackState', name: 'playing' });
       await vi.waitFor(() => expect(fake.commands.filter(c => c.type === 'playbackInfo')).toHaveLength(2));
       await playback.getStatus();
       const seeks = fake.commands.filter(c => c.type === 'seek');
       expect(seeks).toHaveLength(resumed === 5 ? 2 : 1);
       expect(seeks.at(-1)).toMatchObject({ time: { value: 36000 } });
+    } finally { playback.close(); await fake.close(); }
+  });
+
+  it.each(['paused', 'stopped'])('does not correct a stale resume reply after a newer %s event', async name => {
+    const fake = await receiver({ holdStatus: true });
+    const playback = new Playback('127.0.0.1', fake.port, fake.credentials);
+    const position = { value: 5, flags: 1, timescale: 1 };
+    try {
+      await playback.playUrl('https://example.org/movie.m3u8');
+      const pending = playback.requestSeek(36);
+      await vi.waitFor(() => expect(fake.commands.at(-1)?.type).toBe('playbackInfo'));
+      fake.push({ kind: 'response', messageID: fake.commands.at(-1)!.messageID, info: { playbackState: 'paused', position } });
+      await pending;
+      fake.push({ type: 'playbackState', name: 'playing' });
+      await vi.waitFor(() => expect(fake.commands.at(-1)?.type).toBe('playbackInfo'));
+      fake.push({ type: 'playbackState', name });
+      fake.push({ kind: 'response', messageID: fake.commands.at(-1)!.messageID, info: { playbackState: 'playing', position, rate: 1 } });
+      await vi.waitFor(() => expect(playback.state).toBe(name));
+      const barrier = playback.getStatus();
+      await vi.waitFor(() => expect(fake.commands.filter(c => c.type === 'playbackInfo')).toHaveLength(3));
+      fake.push({ kind: 'response', messageID: fake.commands.at(-1)!.messageID, info: { playbackState: name } });
+      await barrier;
+      expect(fake.commands.filter(c => c.type === 'seek')).toHaveLength(1);
     } finally { playback.close(); await fake.close(); }
   });
 

@@ -238,7 +238,7 @@ export class AirPlayPlaybackSession {
   private readonly rtspId = Math.floor(Math.random() * 0xffffffff);
   private failure?: Error;
   private localFile?: LocalFileServer;
-  private pausedSeek?: MediaTime;
+  private pausedSeek?: { from: number; target: MediaTime };
 
 
   constructor(private host: string, private port: number, private credentials: HAPCredentials) {}
@@ -381,9 +381,9 @@ export class AirPlayPlaybackSession {
     if (this.seeking) throw new Error('Playback seek already in progress');
     this.seeking = true;
     try {
-      const { state, rate } = await this.getStatus();
+      const { state, rate, position: from } = await this.getStatus();
       if (state === 'idle' || this.pushedState === 'stopped') throw new Error('Playback item is not ready to seek');
-      this.pausedSeek = state === 'paused' ? time : undefined;
+      this.pausedSeek = state === 'paused' && from !== undefined ? { from, target: time } : undefined;
       await this.sendSeek(this.itemId, time, state === 'playing' ? rate : undefined);
     } finally {
       this.seeking = false;
@@ -392,14 +392,17 @@ export class AirPlayPlaybackSession {
 
   // tvOS can show the requested frame while paused, then resume from the pre-seek
   // position on a remote Play. Only correct an observed rollback, once per seek.
-  private async checkResume(time: MediaTime): Promise<void> {
+  private async checkResume(from: number, target: MediaTime): Promise<void> {
+    const seekId = this.seekId;
     const { position, state, rate } = await this.getStatus();
-    if (this.closed || this.pausedSeek !== time || state !== 'playing') return;
-    this.pausedSeek = undefined;
-    if (position !== undefined && Math.abs(position - time.value / time.timescale) > 1 && this.itemId) {
-      await this.sendSeek(this.itemId, time, rate);
+    if (this.closed || this.seeking || seekId !== this.seekId || this.pushedState !== 'playing') return;
+    if (state !== 'playing' || position === undefined || !this.itemId) return;
+    // Allow one second of progress after Play. A third position may be another controller's seek.
+    if (Math.abs(position - from) <= 1 && Math.abs(position - target.value / target.timescale) > 1) {
+      await this.sendSeek(this.itemId, target, rate);
     }
   }
+
   private async sendSeek(uuid: string, time: MediaTime, rate?: number): Promise<void> {
     try {
       await this.command({ type: 'seek', time, item: { uuid }, SeekID: ++this.seekId });
@@ -428,7 +431,10 @@ export class AirPlayPlaybackSession {
       const received = info.playbackState ?? 'loading';
       if (typeof received !== 'string' || !['loading', 'playing', 'paused', 'stopped'].includes(received)) throw new Error('Invalid playback state');
       const state = received === 'playing' || received === 'paused' ? received : 'idle';
-      if (received === 'stopped') this.localFile?.close();
+      if (received === 'stopped') {
+        this.pausedSeek = undefined;
+        this.localFile?.close();
+      }
       if (info.rate !== undefined && (typeof info.rate !== 'number' || !Number.isFinite(info.rate))) throw new Error('Invalid playback rate');
       return { state, duration: cmTime(info.duration), position: cmTime(info.position), rate: info.rate as number | undefined };
     } catch (error) { this.fail(error as Error); throw error; }
@@ -448,9 +454,14 @@ export class AirPlayPlaybackSession {
     }
     else if (event.type === 'playbackState' && typeof event.name === 'string') {
       this.pushedState = event.name;
-      if (event.name === 'stopped') this.localFile?.close();
+      if (event.name === 'stopped') {
+        this.pausedSeek = undefined;
+        this.localFile?.close();
+      }
       if (event.name === 'playing' && this.pausedSeek) {
-        void this.checkResume(this.pausedSeek).catch(error => this.fail(error));
+        const { from, target } = this.pausedSeek;
+        this.pausedSeek = undefined;
+        void this.checkResume(from, target).catch(error => this.fail(error));
       }
       if (event.name === 'playing' || event.name === 'paused') {
         this.playbackStarted = true;
