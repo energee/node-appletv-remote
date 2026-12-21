@@ -29,6 +29,7 @@ afterEach(async () => {
   await Promise.all(handles.splice(0).map(handle => handle.close()));
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
   vi.resetAllMocks();
+  vi.useRealTimers();
 });
 
 function input(): string {
@@ -134,7 +135,7 @@ describe('openLocalHls', () => {
     const signal = new AbortController().signal;
     await expect(openLocalHls(directory, '127.0.0.1', signal, vi.fn())).rejects.toThrow(/regular file/);
     await expect(openLocalHls('https://example.invalid/movie.mp4', '127.0.0.1', signal, vi.fn())).rejects.toThrow();
-    for (const address of ['0.0.0.0', '::', 'example.invalid']) {
+    for (const address of ['0.0.0.0', '::', '0:0:0:0:0:0:0:0', '::0', 'fe80::1%lo0', 'example.invalid']) {
       await expect(openLocalHls(source, address, signal, vi.fn())).rejects.toThrow(/concrete/);
     }
     expect(spawned.spawn).not.toHaveBeenCalled();
@@ -164,6 +165,32 @@ describe('openLocalHls', () => {
     expect(existsSync(child.directory)).toBe(false);
   });
 
+  it('cleans its source snapshot when spawning ffmpeg throws synchronously', async () => {
+    const failure = new Error('cannot spawn');
+    let directory = '';
+    spawned.spawn.mockImplementationOnce((_command: string, _args: string[], options: { cwd: string }) => {
+      directory = options.cwd;
+      directories.push(directory);
+      throw failure;
+    });
+    await expect(openLocalHls(input(), '127.0.0.1', new AbortController().signal, vi.fn())).rejects.toBe(failure);
+    expect(existsSync(directory)).toBe(false);
+  });
+
+  it('terminates a remux whose diagnostic stream fails and preserves the failure', async () => {
+    const failure = new Error('stderr failed');
+    const child = prepare(child => child.stderr.emit('error', failure));
+    await expect(openLocalHls(input(), '127.0.0.1', new AbortController().signal, vi.fn())).rejects.toBe(failure);
+    expect(child.kill).toHaveBeenCalledWith('SIGTERM');
+    expect(existsSync(child.directory)).toBe(false);
+  });
+
+  it('removes all prepared files if the listener cannot bind', async () => {
+    const child = prepare();
+    await expect(openLocalHls(input(), '203.0.113.1', new AbortController().signal, vi.fn())).rejects.toThrow();
+    expect(existsSync(child.directory)).toBe(false);
+  });
+
   it('does not return a URL for empty or incomplete ffmpeg output', async () => {
     const child = prepare(child => child.emit('close', 0, null));
     await expect(openLocalHls(input(), '127.0.0.1', new AbortController().signal, vi.fn())).rejects.toThrow(/playable HLS/);
@@ -183,6 +210,26 @@ describe('openLocalHls', () => {
     expect(child.kill).toHaveBeenCalledWith('SIGTERM');
     expect(existsSync(child.directory)).toBe(false);
     expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('escalates cancellation when ffmpeg ignores SIGTERM and cleans up after it exits', async () => {
+    const child = prepare(() => {});
+    child.kill.mockImplementation(signal => {
+      if (signal === 'SIGKILL') queueMicrotask(() => child.emit('close', null, signal));
+      return true;
+    });
+    const controller = new AbortController();
+    const reason = new Error('cancelled');
+    const opening = openLocalHls(input(), '127.0.0.1', controller.signal, vi.fn());
+    const rejected = expect(opening).rejects.toBe(reason);
+    await once(child, 'spawn');
+    vi.useFakeTimers();
+    controller.abort(reason);
+    expect(existsSync(child.directory)).toBe(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    await rejected;
+    expect(child.kill.mock.calls).toEqual([['SIGTERM'], ['SIGKILL']]);
+    expect(existsSync(child.directory)).toBe(false);
   });
 
   it('closes an already published URL on abort without reporting normal cancellation as an error', async () => {

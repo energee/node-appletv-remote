@@ -105,8 +105,8 @@ Quote paths containing spaces. The file must be a readable regular file; directo
 and unreadable paths fail before discovery or playback listener creation. The selected paired device
 must be valid before the scoped listener is opened.
 
-Local .mp4 video requires FFmpeg with the fd protocol. The sender remuxes to HLS
-without re-encoding and needs temporary space for the whole presentation. Only the
+Local .mp4 video requires FFmpeg. The sender remuxes to HLS without re-encoding
+and needs temporary space for a private source copy plus the whole HLS presentation. Only the
 playlist and generated media are served at a random access path. Other files are
 served directly with GET/HEAD and single byte-range support. Temporary access URLs and local file paths are not printed in
 results or errors. Missing/invalid local files produce JSON error code `invalid_media_file`, with

@@ -7,9 +7,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { openLocalHls } from '../local-hls.js';
 
 const ffmpegAvailable = spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status === 0;
+if (!ffmpegAvailable && process.env.REQUIRE_FFMPEG === '1') throw new Error('FFmpeg is required for HLS integration tests');
 
 describe.skipIf(!ffmpegAvailable)('local HLS with ffmpeg', () => {
-  it.each([true, false])('remuxes a seekable progressive MP4 into playable VOD HLS (audio: %s)', async audio => {
+  it.each([{ audio: true, duration: 1 }, { audio: false, duration: 13 }])(
+    'remuxes a seekable progressive MP4 into playable VOD HLS (audio: $audio, seconds: $duration)', async ({ audio, duration }) => {
     const directory = await mkdtemp(join(tmpdir(), 'atv-hls-ffmpeg-'));
     const path = join(directory, '-source with spaces.mp4');
     let handle: { close(): Promise<void> } | undefined;
@@ -17,9 +19,9 @@ describe.skipIf(!ffmpegAvailable)('local HLS with ffmpeg', () => {
       // Leaving moov at the end exercises seekable input rather than fast-start-only pipe input.
       const generated = spawnSync('ffmpeg', [
         '-nostdin', '-hide_banner', '-v', 'error',
-        '-f', 'lavfi', '-i', 'color=size=32x32:rate=2:duration=1',
+        '-f', 'lavfi', '-i', `color=size=32x32:rate=2:duration=${duration}`,
         ...(audio ? ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo'] : []),
-        '-t', '1', '-c:v', 'libx264', '-threads', '1', '-pix_fmt', 'yuv420p',
+        '-t', String(duration), '-c:v', 'libx264', '-threads', '1', '-g', '2', '-pix_fmt', 'yuv420p',
         ...(audio ? ['-c:a', 'aac'] : []), path,
       ], { encoding: 'utf8', timeout: 5000 });
       expect(generated.status, generated.stderr).toBe(0);
@@ -34,13 +36,15 @@ describe.skipIf(!ffmpegAvailable)('local HLS with ffmpeg', () => {
       expect(playlist).toContain('#EXT-X-MAP:URI="init.mp4"');
       const init = Buffer.from(await (await fetch(new URL('init.mp4', opened.url))).arrayBuffer());
       const segments = playlist.split(/\r?\n/).filter(line => line && !line.startsWith('#'));
-      expect(segments).not.toEqual([]);
+      expect(segments.length).toBe(Math.ceil(duration / 6));
+      const durations = [...playlist.matchAll(/^#EXTINF:([\d.]+),/gm)].map(match => Number(match[1]));
+      expect(durations.reduce((sum, seconds) => sum + seconds, 0)).toBeCloseTo(duration, 1);
       for (const segment of segments) {
         expect(segment).toMatch(/^segment-\d{6,}\.m4s$/);
         const media = await fetch(new URL(segment, opened.url));
         expect(media.status).toBe(200);
         const decoded = spawnSync('ffmpeg', [
-          '-nostdin', '-hide_banner', '-f', 'mov', '-i', 'pipe:0', '-c', 'copy', '-f', 'null', '-',
+          '-nostdin', '-hide_banner', '-f', 'mov', '-i', 'pipe:0', '-f', 'null', '-',
         ], { input: Buffer.concat([init, Buffer.from(await media.arrayBuffer())]), encoding: 'utf8', timeout: 5000 });
         expect(decoded.status, decoded.stderr).toBe(0);
         expect(decoded.stderr).toMatch(/Video: h264/);

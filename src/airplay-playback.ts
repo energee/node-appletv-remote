@@ -251,6 +251,10 @@ export class AirPlayPlaybackSession {
    */
   async playFile(path: string, position = 0, options: AirPlayFilePlaybackOptions = {}): Promise<void> {
     validatePlaybackOptions(options);
+    mediaTime(position);
+    if (options.delivery !== undefined && options.delivery !== 'hls' && options.delivery !== 'direct') {
+      throw new Error('delivery must be hls or direct');
+    }
     if (this.started || this.closed) throw new Error('Playback session already started or closed');
     this.started = true;
     try {

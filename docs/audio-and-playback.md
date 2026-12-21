@@ -34,8 +34,9 @@ also surface from subsequent `getStatus()` calls.
 
 `playFile(path, position?, { address?, startupTimeoutMs?, delivery? })` serves one local file
 through a temporary, random HTTP URL. For `.mp4` video it uses `ffmpeg` on `PATH` to
-remux the video and optional audio to HLS without re-encoding. This requires a build
-with the `fd` protocol and enough temporary space for the complete presentation.
+remux the video and optional audio to HLS without re-encoding. Preparation needs
+temporary space for a private copy of the source plus the complete HLS presentation;
+the source copy is removed before playback starts.
 Use `delivery: 'direct'` for the original bytes (the default for other extensions),
 or `delivery: 'hls'` for an MP4 with a different name. The optional startup deadline
 starts after preparation and queue acceptance. Failure closes the listener:
@@ -57,7 +58,7 @@ the original file (with single-range support). Unsupported codecs are not conver
 
 The listener remains available while the receiver reports `loading`/`idle`, because that can be startup or re-fetching rather than completion. It is shut down on `close()`, playback/setup failure, listener/read errors, or a receiver-confirmed `stopped` state. If the receiver never confirms completion, the caller owns the session and must call `close()`.
 
-`close()` also cancels a local-file snapshot that is still being copied and aborts pending
+`close()` also cancels local-file preparation, including an active FFmpeg remux, and aborts pending
 control/event TCP setup. The pending playback call rejects and its owned streams, file
 handles, and listener are closed; temporary snapshot removal follows listener shutdown.
 Canceled setup never starts a later playback connection.

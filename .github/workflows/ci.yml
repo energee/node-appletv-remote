@@ -27,4 +27,8 @@ jobs:
           node-version: ${{ matrix.node-version }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Install FFmpeg for local HLS integration tests
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: pnpm test
+        env:
+          REQUIRE_FFMPEG: '1'
