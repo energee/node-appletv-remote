@@ -273,6 +273,47 @@ An independent SRP/encrypted-RTSP loopback receiver verifies this flow and decry
 resulting PCM. Actual HomePod/HomePod mini audible playback, volume and cancellation
 remain the physical acceptance gate for #77; an Apple TV or synthetic peer is not that proof.
 
+### Operator-run HomePod transient verification (#77)
+
+Build with `npm run build`, then run
+`node scripts/verify-homepod-transient.mjs` from an interactive terminal.
+`--help` is offline and does not discover or contact a receiver. This uses the
+shared RAOP hardware-check helper from the legacy audio verification tooling.
+The verifier asks permission before discovery, requires an explicit RAOP endpoint
+selection, checks HomePod-class model and transient feature advertisements, and
+requires physical model/software and safe-volume confirmation. Advertisements
+are unauthenticated hints: confirm the actual HomePod or HomePod mini yourself.
+
+Use an idle, ungrouped receiver you control on a trusted LAN. Lower its volume
+manually before authorizing either sample. The verifier sends only a finite,
+three-second synthetic PCM16 stereo 44.1 kHz tone with a faded, approximately
+-46 dBFS peak. This reduces sample amplitude; it cannot guarantee a safe acoustic
+level at the receiver's current gain. It never sends volume or metadata commands,
+reads live audio, accepts media URLs/files, loads credentials, pairs persistently,
+or writes reports or other files. It passes no authentication options, so an
+eligible receiver uses session-only transient authentication. Endpoint input is
+hidden and device names, addresses, identifiers, TXT records and raw protocol
+errors are omitted from the final JSON.
+
+Authorize normal completion and cancellation separately. Each uses a fresh
+`RaopStream`; cancellation is scheduled after sample transmission has begun,
+not while merely waiting for pairing. The shared helper checks source lifecycle
+and bounded cancellation settlement. JSON keeps programmatic outcomes separate
+from operator-reported audibility, cancellation stopping and absence of a new
+observable pairing. A resolved stream is not proof of audible playback, remote
+socket cleanup, or the receiver's trust-store contents. The script performs no
+credential-file I/O; it does not inspect any existing local credential store.
+
+Record the sanitized JSON only after reviewing it. H2 remains **unverified**
+until an operator runs this on physical hardware and supplies the observations.
+Confirm that audio is heard at a safe level, stops after cancellation (allowing
+for receiver buffering), and does not continue or leave the receiver stuck after
+either run. Check for a new pairing in the receiver/Home app independently.
+Receiver volume-setting interoperability remains a separate physical check:
+this safety-oriented verifier deliberately does not test volume writes.
+Offline tooling checks: `node --test scripts/verify-homepod-transient.test.mjs`
+and `node --test scripts/raop-hardware-common.test.mjs`.
+
 **AirPlay 2 realtime audio** (audible with volume changes on the [tested models](https://github.com/energee/node-appletv-remote/blob/main/README.md#tested-on);
 text metadata is accepted but nothing is shown on screen, even with the screen awake; other receivers and the details marked unverified below are untested on hardware). Pass the HAP `Credentials` that `PairSetup` (or `atv pair`) produced for
 the receiver:
