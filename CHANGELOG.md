@@ -6,6 +6,7 @@
 
 - `atv log` displays a filtered, redacted timeline from local JSON Lines captures (#187).
 - Set a controller display name, model and supported OS details separately from the receiver and pairing keys (#188).
+- Non-root CLI container with FFmpeg for Linux amd64 and arm64 (#190).
 - Experimental `AirPlayPlaybackSession.requestSeek(seconds)` targets the queued item.
   Forward seeks during HLS playback and backward seeks while paused were verified on
   Apple TV 4K (AppleTV6,2) running tvOS 26.6.1. Check `getStatus()` to confirm the jump (#44).
