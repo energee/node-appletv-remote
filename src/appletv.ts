@@ -365,7 +365,7 @@ export class AppleTV extends EventEmitter {
     this.resetRuntimeState();
     if (!this.port && !(this.mrpPort && this.mrpEnabled !== false)) throw new Error('No MRP transport available; use connectCompanion');
     const connection = this.connection = this.port
-      ? new AirPlayConnection(this.address, this.port, credentials, options.settleMs, this.controller)
+      ? new AirPlayConnection(this.address, this.port, credentials, options.settleMs, this.controller, options.logProgress)
       : new LegacyMRPConnection(this.mrpAddress, this.mrpPort!, credentials, options.settleMs, this.controller);
     this.airPlayErrorSource = connection;
     connection.on('close', () => {

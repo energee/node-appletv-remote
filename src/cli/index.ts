@@ -1292,6 +1292,13 @@ export async function main(argv: string[], jsonInternal = false, context?: JsonO
     if (jsonInternal) throw new Error('Unsupported in JSON mode: log');
     return viewLog(args);
   }
+  if (cmd === 'diagnostics') {
+    const options = diagnosticArguments(args);
+    const report = await diagnose({ ...options, storageFile: STORAGE_FILE, signal: context?.signal, register: context?.register });
+    if (jsonInternal) return { data: { ...report } };
+    console.log(formatDiagnostics(report));
+    return;
+  }
   if (cmd === 'info') {
     argumentsFor(args, 0, 'info [device]');
     if (args[0]?.startsWith('--')) throw new Error('Usage: atv info [device]');

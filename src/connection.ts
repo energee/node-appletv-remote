@@ -155,6 +155,8 @@ export class AirPlayConnection extends MRPConnection {
     /** Pause after the MRP handshake before resolving connect(); see ConnectOptions.settleMs. */
     settleMs = 0,
     controller?: ControllerInfo,
+    /** Disable progress logging for privacy-preserving callers such as diagnostics. */
+    private readonly logProgress = true,
   ) {
     super(credentials, settleMs, controller);
   }
