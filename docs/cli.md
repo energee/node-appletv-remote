@@ -231,6 +231,28 @@ unsupported versions and malformed known fields reject without replacing the sto
 Writes use a same-directory temporary file and atomic replacement. Failed writes,
 permission changes or replacement leave the old readable document intact.
 
+### Forgetting a local pairing
+
+```sh
+atv unpair "Living Room" --protocol companion  # asks for confirmation
+atv unpair "Living Room" --all --yes           # intentional noninteractive removal
+atv --json --storage /private/path/devices.json unpair AA:BB --protocol airplay --yes
+```
+
+Always select one explicit device and either one protocol (`airplay`, `mrp`,
+`companion`, `dmap`, `raop`, or legacy `unclassified`) or `--all`. Ambiguous selectors
+reject. Without `--yes`, the command asks for `y`/`yes`; any other response cancels.
+JSON mode requires `--yes` and never prompts. Repeated removal reports that no local
+credentials remain. Settings, hints, aliases, other protocols and devices are preserved.
+Only the selected store is changed; unpair never reads/imports legacy CLI files or
+prints the removed values. Legacy files and copies in other stores remain separate:
+remove those copies explicitly if they are no longer wanted.
+
+This **only forgets local credentials**. It does not contact the receiver or revoke
+its pairing record. To revoke access receiver-side, remove this controller using the
+receiver's paired remotes/devices management UI (availability and wording vary by
+receiver), separately from local removal.
+
 ### Inspecting and changing settings
 
 Use an explicit device key, alias, or whole stored name; no discovery or device connection

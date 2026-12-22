@@ -16,6 +16,7 @@ vi.mock('node:readline', () => {
       if (answer === undefined) throw new Error('Unexpected CLI prompt');
       reply(answer);
     },
+    once() {},
     close() {},
   }) };
 });

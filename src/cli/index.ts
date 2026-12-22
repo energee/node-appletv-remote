@@ -13,7 +13,7 @@ import { MediaSubType, MediaType, PlaybackState } from '../now-playing-info.js';
 import { MessageType, HID_KEY_MAP } from '../mrp/messages.js';
 import { Credentials } from '../credentials.js';
 import type { HAPCredentials } from '../auth/types.js';
-import { FileStorage, type DeviceRecord, type EndpointHints } from '../storage.js';
+import { FileStorage, type DeviceRecord, type EndpointHints, type ProtocolCredentials } from '../storage.js';
 import { effectiveSettings, parseSettingValue, resetDeviceSetting, selectStoredDevice, setDeviceSetting, validateSettingKey } from '../settings.js';
 import { DeviceSession, KEY_OPERATIONS, supportsSessionOperation } from '../session.js';
 import type { ControlProtocol, SessionOperation, SessionCredentials } from '../session.js';
@@ -45,13 +45,13 @@ let cliStore: FileStorage | undefined;
 let selectedStorage: string | undefined = STORAGE_FILE;
 
 /** Load the shared store and perform the one-time, non-destructive legacy import. */
-async function storage(): Promise<FileStorage> {
+async function storage(importLegacy = true): Promise<FileStorage> {
   if (cliStore) return cliStore;
   if (selectedStorage === undefined) throw new Error('No configured store; select --storage <path>');
   const store = new FileStorage(selectedStorage);
   const hadDocument = existsSync(selectedStorage);
   await store.load();
-  if (!hadDocument && selectedStorage === STORAGE_FILE) {
+  if (importLegacy && !hadDocument && selectedStorage === STORAGE_FILE) {
     const modern = existsSync(CREDS_FILE) ? JSON.parse(readFileSync(CREDS_FILE, 'utf8')) as Record<string, string> : {};
     const dmap = existsSync(DMAP_FILE) ? JSON.parse(readFileSync(DMAP_FILE, 'utf8')) as Record<string, string> : {};
     const cached = existsSync(DEVICES_FILE) ? JSON.parse(readFileSync(DEVICES_FILE, 'utf8')) as Record<string, EndpointHints> : {};
@@ -101,10 +101,14 @@ function prompt(question: string): Promise<string> {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   // Promise.withResolvers is unavailable in the package's ES2022 target.
   return new Promise((resolve) => {
+    rl.once('close', () => {
+      process.stdin.unref?.();
+      resolve('');
+    });
     rl.question(question, (answer) => {
+      resolve(answer ?? '');
       rl.close();
       process.stdin.unref?.();
-      resolve(answer ?? '');
     });
   });
 }
@@ -687,6 +691,46 @@ async function cmdRaopStream(address: string, input: string, deviceSelector?: st
   }
 }
 
+/** Forget local keys only; this never contacts the receiver or imports legacy credential files. */
+async function cmdUnpair(args: string[], json: boolean): Promise<JsonCommandResult | void> {
+  const [selector, ...flags] = args;
+  const protocols: (keyof ProtocolCredentials)[] = ['airplay', 'mrp', 'companion', 'dmap', 'raop', 'unclassified'];
+  let selected: keyof ProtocolCredentials | undefined;
+  let all = false;
+  let yes = false;
+  const usage = 'Usage: atv unpair <device> (--protocol <airplay|mrp|companion|dmap|raop|unclassified> | --all) [--yes]';
+  if (!selector?.trim() || selector.startsWith('--')) throw new Error(usage);
+  for (let index = 0; index < flags.length; index++) {
+    const flag = flags[index];
+    if (flag === '--yes' && !yes) yes = true;
+    else if (flag === '--all' && !all && selected === undefined) all = true;
+    else if (flag === '--protocol' && !all && selected === undefined && protocols.includes(flags[index + 1] as keyof ProtocolCredentials)) {
+      selected = flags[++index] as keyof ProtocolCredentials;
+    } else throw new Error(usage);
+  }
+  if (!all && selected === undefined) throw new Error(usage);
+  if (json && !yes) throw new Error('Usage: JSON unpair requires --yes; confirmation cannot be prompted in JSON mode');
+  if (selectedStorage === undefined) throw new Error('No configured store; select --storage <path>');
+  let store: FileStorage;
+  try { store = await storage(false); } catch { throw new Error('Unable to load configured unpair store'); }
+  const record = selectStoredDevice(store, selector);
+  const removed = (all ? protocols : [selected!]).filter(protocol => record.credentials?.[protocol] !== undefined);
+  let status = removed.length ? 'removed' : 'not_found';
+  if (removed.length && !yes) {
+    const answer = await prompt(`Forget local ${removed.join(', ')} pairing for ${record.key}? This does not revoke receiver access. [y/N] `);
+    if (!['y', 'yes'].includes(answer.trim().toLowerCase())) status = 'cancelled';
+  }
+  if (status === 'removed') {
+    for (const protocol of removed) store.removeCredential(record.key, protocol);
+    try { await store.save(); } catch { throw new Error('Unable to save configured unpair store'); }
+  }
+  const result = { status, removed: status === 'removed' ? removed : [], localOnly: true };
+  if (json) return { deviceId: record.key, data: result };
+  if (status === 'cancelled') console.log('Cancelled; local credentials unchanged.');
+  else if (status === 'not_found') console.log('No local credentials found for the selected protocol(s).');
+  else console.log(`Forgot local ${removed.join(', ')} credentials. Receiver-side pairing is not revoked.`);
+}
+
 /** Storage errors are deliberately replaced: adapters and malformed JSON can contain secrets. */
 async function cmdSettings(args: string[], json: boolean): Promise<JsonCommandResult | void> {
   const [action, selector, key, value] = args;
@@ -720,6 +764,7 @@ function help(): void {
   atv settings list <device>
   atv settings set <device> <key> <value>
   atv settings reset <device> <key>
+  atv unpair <device> (--protocol <protocol> | --all) [--yes]
   atv [--storage <path> | --no-storage] <command> ...
   atv command <key> [action] [device]  Send a routed key or Companion button (alias: cmd);
                                        action: singleTap (default), doubleTap, hold
@@ -1245,6 +1290,7 @@ export async function main(argv: string[], jsonInternal = false, context?: JsonO
       return;
     }
     case 'settings': return cmdSettings(args, jsonInternal);
+    case 'unpair': return cmdUnpair(args, jsonInternal);
     case 'command': case 'cmd': {
       const { action, rest } = splitAction(args, 1);
       argumentsFor(rest, 1, 'command <key> [action] [device]');
