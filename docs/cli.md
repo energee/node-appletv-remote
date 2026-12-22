@@ -191,7 +191,7 @@ can be absent independently; a Companion-only watch does not fabricate MRP state
 | `output-devices` | `{"devices":[{"id":"psi-uuid","name":"Speaker"}],"state":"known"}`; unobserved devices are `null`, not an invented empty array |
 | `power` | `{"state":"off"}`; with neither MRP nor Companion it reports `{"state":"unknown","available":false}` |
 | `text-focus` | `{"state":"focused"}`; initially `"unknown"` until observed; an unavailable provider has `available: false` |
-| `connection-error` | `{"code":"protocol_error","message":"Device rejected the operation","protocolCode":7}` |
+| `connection-error` | `{"transport":"mrp","code":"protocol_error","message":"Device rejected the operation","protocolCode":7}` |
 | `connection-close` | `{"intentional":false,"transport":"companion"}` |
 | `watch-close` | `{"reason":"signal","signal":"SIGINT","intentional":true}` |
 
