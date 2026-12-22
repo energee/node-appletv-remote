@@ -161,7 +161,8 @@ and legacy PIN pairing are verified only against loopback tests. Session-only tr
 pairing is implemented for eligible AirPlay 2 advertisements but HomePods and other receivers
 needing transient pairing are not hardware-verified.
 AirPlay 2 buffered audio, RSA/FairPlay/MFi authentication,
-ALAC, multiroom, and live sources are excluded. Legacy password authentication is library-only
+ALAC and multiroom are excluded. Live HTTP radio uses the explicit adapters below.
+Legacy password authentication is library-only
 and limited to the MD5/no-qop profile below. `atv raop-stream` wraps this PCM-only
 API with finite input adapters: PIN-less legacy receivers need no selector; AirPlay 2
 requires `--device <paired-selector>` for existing AirPlay HAP credentials. That option
@@ -334,8 +335,9 @@ await sender.stream(createReadStream('track.pcm', { highWaterMark: 65536 }), {
 ```
 
 `RaopPcmSource` is a Buffer, Node Readable, or `AsyncIterable<Buffer>` containing
-**finite, non-empty raw signed PCM16 little-endian, stereo, 44.1 kHz, interleaved
-left/right**, with no WAV header (use `wavPcm`, below, for WAV files). Total length
+**non-empty raw signed PCM16 little-endian, stereo, 44.1 kHz, interleaved
+left/right**, with no WAV header (use `wavPcm`, below, for WAV files). Inputs are
+finite by default; live radio requires the explicit adapter below. Finite total length
 must be divisible by four. Keep
 Buffer input unchanged until completion. Async-iterable chunks must be nonempty
 Buffers of at most 65,536 bytes; Node Readables are paused and read in bounded
@@ -386,6 +388,58 @@ chunk before `fmt `, or a file that ends before the declared data length throws 
 bytes, and nothing after `data` is read. The Readable is destroyed when iteration
 ends. Other formats need the finite adapters below (or an external converter).
 The `atv raop-stream` CLI uses the same adapters; see [the CLI reference](cli.md).
+
+### Live Internet radio
+
+```ts
+import { streamRaopRadio } from 'node-appletv-remote';
+
+await streamRaopRadio(sender, 'https://radio.example.net/live.mp3', {
+  signal: cancellation.signal,
+  stallTimeoutMs: 15000,
+  onMetadata: ({ title }) => updateDisplay(title),
+});
+```
+
+`openRaopRadio(url, options?)` is the lower-level owned source API, with the same
+`source`, `failure`, and async `close()` lifecycle as finite input. It returns
+`live: true`, optional `station` from `icy-name`, and **no duration**. Do not pass a
+duration; untyped callers doing so are rejected. Sources accept HTTP(S) streaming
+responses, with or without Icecast `icy-metaint`. They request `Icy-MetaData: 1`
+and remove interval length bytes and padded metadata before decoding—even when
+every field is split across network reads. ICY StreamTitle changes are delivered
+to `onMetadata`; UTF-8 and legacy Latin-1 are supported. Zero-length metadata blocks
+are ignored; an empty StreamTitle clears the title. Malformed intervals, invalid
+field syntax, oversized titles, and incomplete metadata blocks fail the source.
+
+Encoded stations (MP3, AAC, FLAC and other formats supported by the installed FFmpeg)
+require `ffmpeg` on PATH. Decoding uses bounded 64 KiB probing and a one-second
+analysis window. For explicitly known raw PCM16LE stereo 44.1 kHz stations, use
+`format: 'pcm'`; this path has no decoder dependency. Playlists, HLS/DASH,
+non-HTTP legacy `ICY 200 OK` status lines, and reconnecting transports are not supported.
+Use the station's direct HTTP(S) audio endpoint, not a playlist URL.
+
+`streamRaopRadio` owns the source across receiver setup and playback. It sends the
+latest ICY title through `setMetadata` only after RECORD, coalescing read-ahead updates
+instead of queuing unbounded promises. Explicit `metadata.title` overrides station
+titles; other explicit metadata fields are preserved. A receiver must support RAOP
+text metadata for automatic title updates. `onMetadata` is synchronous and can run
+before receiver setup; throwing from it fails and closes the source.
+
+The default 15-second stall deadline applies to response headers and each demanded
+network read, not time spent paused by downstream backpressure. Change it using a
+positive `stallTimeoutMs`. EOF (even clean HTTP EOF), disconnect, malformed metadata,
+and decoder failure reject playback, close the request/streams/decoder, and perform
+receiver teardown. There is **no automatic reconnect or replay**; a new call is an
+explicit new session. Abort or `await input.close()` interrupts pending reads and
+stops the decoder using the finite adapter's bounded termination policy.
+
+ICY metadata retains at most 4,080 bytes; PCM is emitted in chunks of at most 64 KiB.
+Stream backpressure bounds HTTP/decoder read-ahead, and the existing RAOP packet
+pacing is unchanged. The first-packet readiness staging in the convenience helper
+adds only 1,408 bytes. Slow stations can produce audible gaps; the packet sender
+re-anchors pacing rather than bursting a backlog. Live radio has loopback coverage,
+not physical-receiver evidence.
 
 ### Finite audio adapters
 

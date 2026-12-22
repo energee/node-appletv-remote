@@ -145,9 +145,10 @@ export async function httpAudio(url: string, resources: InputResources, headers?
 }
 
 /** Feed remote bytes through stdin so FFmpeg never receives a secret-bearing URL. */
-export async function decodeAudio(input: string | Readable, resources: InputResources): Promise<AsyncIterable<Buffer>> {
+export async function decodeAudio(input: string | Readable, resources: InputResources, live = false): Promise<AsyncIterable<Buffer>> {
   const piped = typeof input !== 'string';
-  const child = spawn('ffmpeg', ['-nostdin', '-v', 'error', '-i', piped ? 'pipe:0' : input,
+  const probe = live ? ['-probesize', '65536', '-analyzeduration', '1000000'] : [];
+  const child = spawn('ffmpeg', ['-nostdin', '-v', 'error', ...probe, '-i', piped ? 'pipe:0' : input,
     '-f', 's16le', '-ar', '44100', '-ac', '2', 'pipe:1'], { stdio: [piped ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
   const stderr = Buffer.allocUnsafe(MAX_STDERR);
   let stderrLength = 0; let startupError: Error | undefined; let exitError: Error | undefined;

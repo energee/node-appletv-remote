@@ -77,6 +77,9 @@ export type { ExtractedRaopMetadata } from './raop/metadata.js';
 /** Owned finite local-file and HTTP(S) audio adapters, with optional external FFmpeg decoding. */
 export { openRaopInput, streamRaopInput } from './raop/input.js';
 export type { RaopInput, RaopInputOptions } from './raop/input.js';
+/** Explicit live Internet radio, with bounded ICY demultiplexing and no invented duration. */
+export { openRaopRadio, streamRaopRadio } from './raop/radio.js';
+export type { IcyMetadata, RaopRadioInput, RaopRadioOptions } from './raop/radio.js';
 /** Legacy AirPlay PIN pair-setup for RAOP receivers; yields the clientId and secret 32-byte seed used as `legacySeed`. */
 export { LegacyPairSetup } from './auth/legacy-pair-setup.js';
 export type { LegacyAirPlayCredentials } from './auth/legacy-pair-setup.js';
