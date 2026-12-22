@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import { AirPlayPlaybackSession, type AirPlayFilePlaybackOptions, type AirPlayPlaybackOptions, type AirPlayPlaybackStatus } from './airplay-playback.js';
 import { RaopStream, type RaopMetadata, type RaopPcmSource, type RaopStreamOptions } from './raop/stream.js';
 import type { DiscoveredDeviceInfo } from './discovery.js';
+import type { ControllerInfo } from './controller.js';
 import type { SessionCredentials } from './session.js';
 
 export interface SessionPlaybackOptions extends AirPlayPlaybackOptions { signal?: AbortSignal; }
@@ -29,7 +30,8 @@ interface Ownership {
 export class SessionStreaming extends EventEmitter {
   private owned?: Ownership;
   private closed = false;
-  constructor(private readonly device: DiscoveredDeviceInfo, private readonly credentials: SessionCredentials) { super(); }
+  constructor(private readonly device: DiscoveredDeviceInfo, private readonly credentials: SessionCredentials,
+    private readonly controller: ControllerInfo) { super(); }
   get active(): SessionStream | undefined { return this.owned?.handle; }
 
   private assertAvailable(): void {
@@ -58,7 +60,7 @@ export class SessionStreaming extends EventEmitter {
     signal?.throwIfAborted();
     if (!this.device.port) throw new Error('No AirPlay playback endpoint');
     if (!this.credentials.airplay) throw new Error('Missing AirPlay playback credentials');
-    const provider = new AirPlayPlaybackSession(this.device.address, this.device.port, this.credentials.airplay);
+    const provider = new AirPlayPlaybackSession(this.device.address, this.device.port, this.credentials.airplay, this.controller);
     let resolve!: () => void, reject!: (error: unknown) => void;
     const completion = new Promise<void>((yes, no) => { resolve = yes; reject = no; });
     void completion.catch(() => {});
@@ -112,7 +114,7 @@ export class SessionStreaming extends EventEmitter {
     options.signal?.throwIfAborted();
     const { raopAddress, raopPort, raopTxt } = this.device;
     if (!raopAddress || !raopPort || !raopTxt) throw new Error('No RAOP streaming endpoint or capabilities');
-    const provider = new RaopStream(raopAddress, raopPort, raopTxt);
+    const provider = new RaopStream(raopAddress, raopPort, raopTxt, this.controller);
     const controller = new AbortController();
     const abort = () => controller.abort(options.signal?.reason);
     let running!: Promise<void>;
@@ -128,7 +130,7 @@ export class SessionStreaming extends EventEmitter {
     const auth = this.credentials.raop;
     running = provider.stream(source, {
       ...options, signal: controller.signal,
-      credentials: auth?.hap ?? (provider.profile === 'airplay2' ? this.credentials.airplay : undefined),
+      credentials: auth?.hap ?? (options.protocolVersion !== '1' && provider.profile === 'airplay2' ? this.credentials.airplay : undefined),
       legacySeed: auth?.legacySeed,
       password: auth?.password,
     }).finally(() => {

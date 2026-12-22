@@ -147,7 +147,7 @@ export class DeviceSession extends EventEmitter {
     super();
     this.credentials = { ...options.credentials };
     this.controller = controllerInfo(options.controller);
-    this.streaming = new SessionStreaming(device, this.credentials);
+    this.streaming = new SessionStreaming(device, this.credentials, this.controller);
     this.preferences = { ...options.preferences };
     this.requirements = options.transports ?? {};
     this.settleMs = options.settleMs;

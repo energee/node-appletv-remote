@@ -70,6 +70,14 @@ describe('session-owned media', () => {
     await expect(audio.completion).rejects.toThrow();
     expect(value.activeStream).toBeUndefined();
   });
+  it('does not attach the AirPlay pairing when a dual-profile receiver is explicitly used as legacy', async () => {
+    const value = await session();
+    try {
+      const audio = value.streamPcm(Buffer.alloc(4), { protocolVersion: '1' });
+      expect(state.audio[0].options).toMatchObject({ protocolVersion: '1', credentials: undefined });
+      await audio.stop();
+    } finally { await value.close(); }
+  });
   it('rejects absent providers without dispatch and never retries bad credentials', async () => {
     const value = await session({ ...device, raopPort: undefined });
     expect(() => value.streamPcm(Buffer.alloc(4))).toThrow('No RAOP');
