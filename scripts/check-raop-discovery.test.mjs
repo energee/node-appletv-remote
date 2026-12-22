@@ -98,3 +98,19 @@ test('outputs withhold identifiers, addresses, arbitrary TXT and unsafe model/ve
   assert.deepEqual(result(service).model, { status: 'withheld' });
   assert.deepEqual(result(receiver({ cn: '0' })).softwareVersion, { status: 'missing' });
 });
+
+test('dotted numeric version fields cannot disclose an IP address', () => {
+  const service = receiver({ ...legacy, vs: '192.0.2.20' });
+  const evidence = report([service], [device(service)]);
+  assert.deepEqual(evidence.results[0].softwareVersion, { status: 'withheld' });
+  assert.equal(JSON.stringify(evidence).includes('192.0.2.20'), false);
+
+  const airplay = {
+    type: 'airplay', name: 'Private Room', port: 7000,
+    addresses: service.addresses, txt: { deviceid: 'AA:BB:CC:DD:EE:FF', srcvers: '10.0.0.1' },
+  };
+  delete service.txt.vs;
+  const fallback = report([service, airplay], [device(service)]);
+  assert.deepEqual(fallback.results[0].softwareVersion, { status: 'withheld' });
+  assert.equal(JSON.stringify(fallback).includes('10.0.0.1'), false);
+});

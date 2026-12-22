@@ -29,7 +29,7 @@ function safeField(value, kind) {
   if (value === undefined) return { status: 'missing' };
   // Unknown product strings can embed a user-assigned name or serial; never echo them.
   const pattern = kind === 'model' ? /^(?:AppleTV|AudioAccessory|AirPort)\d{1,3},\d{1,3}$/ : /^\d{1,4}(?:\.\d{1,4}){1,3}$/;
-  return pattern.test(value) ? { status: 'advertised', value } : { status: 'withheld' };
+  return pattern.test(value) && !isIP(value) ? { status: 'advertised', value } : { status: 'withheld' };
 }
 
 function tokenCapability(record, key, expected) {
