@@ -43,7 +43,23 @@ function retain(fields: Payload, names: readonly string[]): Payload {
 }
 
 const DIRECT_FIELDS = ['title', 'artist', 'album', 'duration', 'elapsedTime', 'playbackRate', 'repeatMode', 'shuffleMode', 'timestamp', 'uniqueIdentifier'] as const;
-const METADATA_FIELDS = ['title', 'duration', 'elapsedTime', 'playbackRate', 'trackArtistName', 'albumArtistName', 'albumName', 'elapsedTimeTimestamp', 'genre', 'contentIdentifier', 'iTunesStoreIdentifier', 'iTunesStoreSubscriptionIdentifier', 'iTunesStoreArtistIdentifier', 'iTunesStoreAlbumIdentifier', 'seriesName', 'mediaType', 'mediaSubType', 'seasonNumber', 'episodeNumber'] as const;
+const ARTWORK_FIELDS = ['artworkIdentifier', 'artworkURL', 'artworkAvailable'] as const;
+const STORE_ID_FIELDS = ['iTunesStoreIdentifier', 'iTunesStoreSubscriptionIdentifier', 'iTunesStoreArtistIdentifier', 'iTunesStoreAlbumIdentifier'] as const;
+const METADATA_FIELDS = ['title', 'duration', 'elapsedTime', 'playbackRate', 'trackArtistName', 'albumArtistName', 'albumName', 'elapsedTimeTimestamp', 'genre', 'contentIdentifier', ...STORE_ID_FIELDS, 'seriesName', 'mediaType', 'mediaSubType', 'seasonNumber', 'episodeNumber', ...ARTWORK_FIELDS] as const;
+
+/** Content changes can replace a live/RAOP cover without replacing the queue item. */
+function artworkRevision(metadata: Payload = {}, direct: Payload = {}): string {
+  const value = (field: string, fallback: unknown) =>
+    Object.prototype.hasOwnProperty.call(direct, field) ? direct[field] : fallback;
+  return JSON.stringify([
+    value('title', metadata.title),
+    value('artist', metadata.trackArtistName ?? metadata.albumArtistName),
+    value('album', metadata.albumName),
+    metadata.contentIdentifier, metadata.seriesName, metadata.seasonNumber, metadata.episodeNumber,
+    ...STORE_ID_FIELDS.map(field => stableIdentifier(metadata[field])),
+    ...ARTWORK_FIELDS.map(field => metadata[field]),
+  ]);
+}
 
 /** A protobuf integer has a stable track identity only if its decoded form is lossless. */
 function stableIdentifier(value: unknown): string | undefined {
@@ -104,6 +120,18 @@ export class PlayerState {
     const client = this.activeClient === undefined ? undefined : this.clients.get(this.activeClient);
     const player = client?.active === null ? undefined : client?.players.get(client.active ?? DEFAULT_PLAYER);
     return stableIdentifier(player?.items[player.location]?.identifier);
+  }
+
+  /** Stable content/artwork metadata only: playback position and transport state do not invalidate covers. */
+  get currentArtworkRevision(): string {
+    const client = this.activeClient === undefined ? undefined : this.clients.get(this.activeClient);
+    const player = client?.active === null ? undefined : client?.players.get(client.active ?? DEFAULT_PLAYER);
+    return artworkRevision(player?.items[player.location]?.metadata, player?.direct);
+  }
+
+  /** A queue reply may introduce metadata while loading artwork; it must describe the current content. */
+  matchesCurrentArtworkMetadata(item: Payload): boolean {
+    return artworkRevision(item.metadata) === this.currentArtworkRevision;
   }
 
   /** Fresh normalized snapshot without position extrapolation. */
@@ -192,7 +220,7 @@ export class PlayerState {
         if (payload[field] !== undefined) player.state[field] = payload[field];
       }
       if (payload.playbackQueue !== undefined) {
-        // Keep only snapshot fields; opaque queue blobs and artwork must not be retained.
+        // Keep snapshot fields and scalar artwork identity; never retain artwork bytes or opaque queue blobs.
         player.items = (payload.playbackQueue.contentItems ?? []).map((item: Payload) => ({
           identifier: item.identifier,
           metadata: item.metadata ? retain(item.metadata, METADATA_FIELDS) : undefined,
