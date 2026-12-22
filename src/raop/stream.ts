@@ -234,8 +234,8 @@ export class RaopStream extends EventEmitter<{ nowPlaying: [snapshot: RaopNowPla
   private readonly controller: ControllerInfo;
 
   constructor(private address: string, private port: number, txt: Readonly<Record<string, string>>, controller?: ControllerInfo) {
-    this.controller = controllerInfo(controller);
     super();
+    this.controller = controllerInfo(controller);
     if (!isIPv4(address) || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Expected IPv4 RAOP address and valid port');
     const has = (name: string, value: string) => txt[name]?.split(',').map(item => item.trim()).includes(value);
     this.textMetadata = !!has('md', '0');
