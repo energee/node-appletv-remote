@@ -105,6 +105,15 @@ Partial/failed setup exits 1, interruption exits 130, and successful completion 
 headless applications should use the library `setupDevice` API. The manual
 alternatives remain `atv pair`, `atv companion-pair` and
 `atv dmap-pair <local-ipv4>`.
+### Reading focused text
+
+`atv text get "Living Room"` refreshes the Companion text session and prints only the
+focused field's contents to stdout; it sends no text edit. `atv --json text get`
+preserves Unicode and line breaks in `data.value`. An empty focused field succeeds
+with `""`, while no focused field (including focus lost before the read) fails with
+`text_unfocused`. Missing Companion pairing fails with `credentials_unavailable`;
+transport/service failure is not an empty field. Text is returned only by the
+requested result, never copied into error diagnostics. Treat stdout as sensitive.
 
 ## JSON Lines mode
 
