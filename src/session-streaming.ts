@@ -12,7 +12,7 @@ const OWNED_OPERATIONS: Partial<Record<SessionOperation, true>> = {
   stop: true, play: true, pause: true, playPause: true, next: true, previous: true,
   skipForward: true, skipBackward: true, volumeUp: true, volumeDown: true, setVolume: true,
   setPosition: true, setShuffle: true, setRepeat: true, getNowPlaying: true, getState: true,
-  requestPlaybackQueue: true, requestArtwork: true,
+  requestPlaybackQueue: true, requestArtwork: true, requestArtworkInfo: true,
   addOutputDevices: true, removeOutputDevices: true, setOutputDevices: true,
 };
 
@@ -33,6 +33,8 @@ export interface SessionPlayback extends SessionStream {
 }
 export interface SessionAudio extends SessionStream {
   readonly protocol: 'raop';
+  /** Paced source progress, not receiver-observed playback. */
+  readonly senderProgress: RaopStream['nowPlaying'];
   setVolume(volume: number): Promise<void>;
   setMetadata(metadata: RaopMetadata): Promise<void>;
 }
@@ -158,6 +160,7 @@ export class SessionStreaming extends EventEmitter {
     let running!: Promise<void>;
     const handle: SessionAudio = {
       protocol: 'raop', get completion() { return running; },
+      get senderProgress() { return provider.nowPlaying; },
       stop: async () => { controller.abort(); await running.catch(() => {}); },
       setVolume: async volume => {
         await provider.setVolume(volume);

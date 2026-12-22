@@ -49,7 +49,7 @@ export const SESSION_OPERATIONS: readonly SessionOperation[] = Object.freeze([..
 export interface SessionFeature {
   availability: FeatureAvailability;
   /** Selected provider, or first configured candidate when none is currently usable. */
-  provider?: ControlProtocol;
+  provider?: ControlProtocol | 'raop';
 }
 export type SessionFeatureSnapshot = Readonly<Record<SessionOperation, Readonly<SessionFeature>>>;
 type OperationMethod<K extends SessionOperation> = AppleTV[K] extends (...args: infer A) => infer R ? (...args: A) => R : never;
@@ -348,8 +348,8 @@ export class DeviceSession extends EventEmitter {
    */
   featureSnapshot(): SessionFeatureSnapshot {
     return Object.fromEntries(SESSION_OPERATIONS.map(operation => {
-      const provider = this.select(operation, false)?.protocol ??
-        this.candidates(operation).find(protocol => this.configured.includes(protocol));
+      const provider = this.streaming.owns(operation) ? this.streaming.active?.protocol :
+        this.select(operation, false)?.protocol ?? this.candidates(operation).find(protocol => this.configured.includes(protocol));
       return [operation, {
         availability: this.featureAvailability(operation),
         ...(provider ? { provider } : {}),

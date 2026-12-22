@@ -290,6 +290,10 @@ describe('owned stream routing on mixed control sessions', () => {
     expect(session.featureAvailability('stop')).toBe('supported');
     expect(session.featureAvailability('pause')).toBe('unsupported');
     expect(session.featureAvailability('setVolume')).toBe('unknown');
+    expect(session.featureSnapshot().stop).toEqual({ availability: 'supported', provider: 'raop' });
+    expect(session.featureSnapshot().setVolume.provider).toBe('raop');
+    expect(session.featureAvailability('requestArtworkInfo')).toBe('unsupported');
+    await expect(session.execute('requestArtworkInfo')).rejects.toThrow('does not support');
     const controlBytes = state.mrp[0].bytes.length;
     const companionRequests = state.companion[0].requests.length;
     state.mrp[0].emit('mrp-message', { type: MessageType.SetState, '.setStateMessage': { nowPlayingInfo: { title: 'External' } } });
@@ -324,6 +328,7 @@ describe('owned stream routing on mixed control sessions', () => {
     await expect(audio.completion).rejects.toThrow();
     expect(session.activeStream).toBeUndefined();
     expect(session.nowPlaying.title).toBe('External');
+    expect(session.featureSnapshot().setVolume.provider).toBe('companion');
     expect(ownership).toEqual([audio, undefined]);
     await session.execute('play');
     expect(state.mrp[0].bytes).toHaveLength(controlBytes + 1);

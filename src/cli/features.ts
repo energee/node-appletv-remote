@@ -1,11 +1,11 @@
 /** Stable public CLI projection of current-session feature evidence. */
-import type { ControlProtocol, SessionFeatureSnapshot, SessionOperation } from '../session.js';
+import type { SessionFeature, SessionFeatureSnapshot, SessionOperation } from '../session.js';
 import type { FeatureAvailability } from '../appletv.js';
 
 export interface FeatureRow {
   name: SessionOperation;
   availability: FeatureAvailability;
-  provider: ControlProtocol | null;
+  provider: NonNullable<SessionFeature['provider']> | null;
 }
 
 export function featureRows(snapshot: SessionFeatureSnapshot, includeUnsupported: boolean): FeatureRow[] {

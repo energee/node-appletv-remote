@@ -65,7 +65,10 @@ volume, output routing, queue and artwork operations are unavailable for owned s
 without dispatch to an unrelated app. Do not use `getState` (raw MRP state) for a
 stream: `getNowPlaying` and `nowPlaying` return its normalized sender snapshot.
 PCM metadata/duration come from stream options; Buffer sources additionally provide
-sample-count duration. No receiver playback state, elapsed position or rate is
+sample-count duration. The PCM handle's `senderProgress` exposes the immutable
+paced-frame snapshot independently of receiver state. `featureSnapshot()` reports
+the stream's protocol for owned operations, not an unrelated control provider.
+No receiver playback state, elapsed position or rate is
 invented from a wall clock or source delivery. URL status is updated explicitly by
 the playback handle's `getStatus()`. `idle` still does not release ownership.
 
