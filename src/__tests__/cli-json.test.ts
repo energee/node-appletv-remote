@@ -52,6 +52,49 @@ it('writes a typed empty scan result without human progress', async () => {
   expect(records()).toMatchObject([{ type: 'result', command: 'scan', data: { devices: [] } }]);
 });
 
+it('lists mixed runtime evidence and providers in stable JSON without action probes', async () => {
+  const availability = vi.spyOn(AppleTV.prototype, 'featureAvailability').mockImplementation(feature =>
+    feature === 'play' ? 'supported' : feature === 'pause' ? 'unavailable' : feature === 'stop' ? 'unsupported' : 'unknown');
+  const play = vi.spyOn(AppleTV.prototype, 'play');
+  const fetchPower = vi.spyOn(AppleTV.prototype, 'fetchPowerState');
+  await main(['--json', 'features', '--include-unsupported', 'DEV']);
+  expect(records()).toMatchObject([{ command: 'features', deviceId: 'device', data: { features: expect.arrayContaining([
+    { name: 'play', availability: 'supported', provider: 'airplay' },
+    { name: 'pause', availability: 'unavailable', provider: 'airplay' },
+    { name: 'stop', availability: 'unsupported', provider: 'airplay' },
+    { name: 'appList', availability: 'unsupported', provider: null },
+    { name: 'requestArtwork', availability: 'unknown', provider: 'airplay' },
+  ]) } }]);
+  const rows = records()[0].data.features as Array<{ name: string }>;
+  expect(rows.map(row => row.name)).toEqual(rows.map(row => row.name).sort());
+  expect(availability).toHaveBeenCalled();
+  expect(play).not.toHaveBeenCalled();
+  expect(fetchPower).not.toHaveBeenCalled();
+  expect(AppleTV.prototype.close).toHaveBeenCalled();
+});
+
+it('prints partial Companion-session features and hides unsupported entries by default', async () => {
+  input.airplay = false; input.companion = true;
+  const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+  await main(['features']);
+  const rows = output.mock.calls.map(call => call[0]);
+  expect(rows[0]).toBe('feature\tavailability\tprovider');
+  expect(rows).toContain('appList\tunknown\tcompanion');
+  expect(rows.some(row => String(row).startsWith('requestArtwork\t'))).toBe(false);
+  expect(AppleTV.prototype.connect).not.toHaveBeenCalled();
+  expect(AppleTV.prototype.connectCompanion).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ['features', '--include-unsupported', '--include-unsupported'],
+  ['features', '--invalid'],
+  ['features', 'one', 'two'],
+])('rejects invalid feature arguments before connection: %j', async (...args) => {
+  await main(['--json', ...args]);
+  expect(records()).toMatchObject([{ type: 'error', data: { code: 'invalid_arguments' } }]);
+  expect(AppleTV.prototype.connect).not.toHaveBeenCalled();
+});
+
 it('preserves zero-valued normalized playback and the resolved ID for a partial selector', async () => {
   vi.spyOn(AppleTV.prototype, 'getNowPlaying').mockResolvedValue(new NowPlayingInfo(
     { hasPlayback: true, playbackState: PlaybackState.Paused }, { title: 'Song', elapsedTime: 0, playbackRate: 0 },

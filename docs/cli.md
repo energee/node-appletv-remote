@@ -56,6 +56,26 @@ atv raop-stream 192.168.1.20 https://example.test/track.mp3
 atv raop-stream 192.168.1.20 pcm:https://example.test/track.pcm # explicit remote raw PCM
 atv raop-stream 192.168.1.20 track.flac --device "Family Room" # existing AirPlay HAP pairing
 ```
+## Runtime features
+
+`atv features [--include-unsupported] [device]` connects the credential-bearing providers
+for the selected device and lists `feature`, `availability`, and `provider` as tab-separated
+columns, sorted by feature name. Unsupported entries are hidden unless explicitly included.
+A `-` provider means no configured implementation. No action commands are sent as probes.
+
+The four states are `supported` (positive runtime evidence), `unknown` (implemented but no
+evidence yet), `unavailable` (configured but currently unusable), and `unsupported` (no
+configured implementation or all ready candidates explicitly lack support). Unknown is not
+failure, and supported does not guarantee the next command succeeds. Provider identifies the
+selected route, or first configured candidate when no route is usable. This is a snapshot of
+this authenticated session, not every possible capability of the device; unpaired services
+and later application/capability changes are outside its scope.
+
+`atv --json features --include-unsupported [device]` uses the standard result envelope with
+`data.features`: a name-sorted array of `{ "name": "play", "availability": "unknown",
+"provider": "airplay" }`. Missing providers are explicitly `null`. Metadata, text/focus,
+touch, apps, accounts, power and routing appear alongside remote controls.
+
 ## JSON Lines mode
 
 Prefix a supported command with `--json` to receive only UTF-8 JSON Lines on stdout. Diagnostics remain on stderr. Every line is one object with `version: 1`, `type` (`result`, `event`, or `error`), `command`, ISO-8601 `timestamp`, optional selected `deviceId`, and a typed `data` object:

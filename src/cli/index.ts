@@ -20,6 +20,7 @@ import { DmapPairing } from '../dmap/pairing.js';
 import { RaopStream } from '../raop/stream.js';
 import { extractRaopMetadata } from '../raop/metadata.js';
 import { openRaopInput, type RaopInput } from './raop-input.js';
+import { featureRows } from './features.js';
 import { Bonjour, type Service } from 'bonjour-service';
 import { readFileSync, writeFileSync, existsSync, realpathSync } from 'node:fs';
 import { isIPv4 } from 'node:net';
@@ -687,6 +688,11 @@ function help(): void {
   atv account list [device]
   atv account switch <account-id> [device]
   atv power [device]                   Print on, off, or unknown
+  atv features [--include-unsupported] [device]
+                                       Current-session features, availability and provider; no action probes
+                                       supported = positive evidence; unknown = no evidence yet
+                                       unavailable = not usable now; unsupported = no implementation/support
+                                       Only configured session providers are considered
   atv click [action] [device]          Companion touch click; action as for command
   atv swipe <x1> <y1> <x2> <y2> <ms> [device]
                                        Companion swipe; integer coordinates 0..1000, 1..60000 ms
@@ -1144,6 +1150,23 @@ export async function main(argv: string[], jsonInternal = false, context?: JsonO
   let device: string | undefined;
   let operation: (atv: DeviceSession) => Promise<void | string | App[] | UserAccount[]>;
   switch (cmd) {
+    case 'features': {
+      const includeUnsupported = args.includes('--include-unsupported');
+      const values = args.filter(arg => arg !== '--include-unsupported');
+      if (args.filter(arg => arg === '--include-unsupported').length > 1 || values.some(arg => arg.startsWith('--'))) {
+        throw new Error('Usage: atv features [--include-unsupported] [device]');
+      }
+      argumentsFor(values, 0, 'features [--include-unsupported] [device]');
+      const session = await connectSession(values[0], undefined, undefined, context);
+      try {
+        context?.signal.throwIfAborted();
+        const features = featureRows(session.featureSnapshot(), includeUnsupported);
+        if (jsonInternal) return { deviceId: commandDeviceIds.get(session) ?? session.device.deviceId, data: { features } };
+        console.log('feature\tavailability\tprovider');
+        for (const feature of features) console.log(`${feature.name}\t${feature.availability}\t${feature.provider ?? '-'}`);
+      } catch (error) { commandFailure(error, session); } finally { await session.close(); }
+      return;
+    }
     case 'command': case 'cmd': {
       const { action, rest } = splitAction(args, 1);
       argumentsFor(rest, 1, 'command <key> [action] [device]');
