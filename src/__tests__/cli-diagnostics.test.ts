@@ -134,9 +134,9 @@ it('does not treat a decoder failure as a requirement for remote control', async
   expect(report.services).toContainEqual(expect.objectContaining({ protocol: 'airplay', check: 'ready' }));
 });
 it('honors optional negative service-policy evidence before opening connections', async () => {
-  const disabled = { ...tv, services: {
-    airplay: { enabled: false, pairing: 'disabled', password: 'unknown' },
-    companion: { enabled: false, pairing: 'disabled', password: 'unknown' },
+  const disabled: DiscoveredDevice = { ...tv, services: {
+    airplay: { protocol: 'airplay', enabled: false, pairing: 'disabled', password: 'unknown' },
+    companion: { protocol: 'companion', enabled: false, pairing: 'disabled', password: 'unknown' },
   } };
   vi.mocked(scan).mockResolvedValue([disabled]);
   const report = await diagnose({ connect: true, storageFile: '/private/store' });

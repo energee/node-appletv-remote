@@ -1,21 +1,13 @@
 import type { DiscoveredDeviceInfo } from '../discovery.js';
 import { advertisedDeviceInfo, type DeviceInfoFields, type DeviceInfoSnapshot } from '../device-info.js';
 
-type InfoProtocol = 'airplay' | 'mrp' | 'companion' | 'dmap' | 'raop';
-/** Structural compatibility with service-policy evidence; discovery-only builds leave it unknown. */
-type ServicePolicies = Partial<Record<InfoProtocol, {
-  pairing: 'unsupported' | 'disabled' | 'not-needed' | 'optional' | 'mandatory' | 'unknown';
-  password: 'required' | 'not-required' | 'unknown';
-  enabled: boolean | 'unknown';
-}>>;
+import type { ServicePolicy, ServiceProtocol } from '../service-policy.js';
 
 export interface DeviceInfoData {
   name: string;
   id: string;
   information: { [K in keyof Required<DeviceInfoFields>]: NonNullable<DeviceInfoFields[K]> | null } & { sources: DeviceInfoSnapshot['sources'] };
-  services: Array<{ protocol: InfoProtocol; address: string; port: number;
-    enabled: boolean | 'unknown'; pairing: NonNullable<ServicePolicies[InfoProtocol]>['pairing'];
-    password: NonNullable<ServicePolicies[InfoProtocol]>['password'] }>;
+  services: Array<ServicePolicy & { address: string; port: number }>;
   connected: false;
 }
 
@@ -35,9 +27,8 @@ export function selectInfoDevice(devices: readonly DiscoveredDeviceInfo[], selec
 /** A whitelist of normalized evidence: no raw TXT, credentials or protocol payloads. */
 export function deviceInfoData(device: DiscoveredDeviceInfo): DeviceInfoData {
   const snapshot = device.deviceInfo ?? advertisedDeviceInfo(device.model, { psi: device.airplayPsi ?? '' });
-  const compatibleDevice: DiscoveredDeviceInfo & { services?: ServicePolicies } = device;
-  const policies = compatibleDevice.services;
-  const endpoints: Array<{ protocol: InfoProtocol; address: string; port: number }> = [];
+  const policies = device.services;
+  const endpoints: Array<{ protocol: ServiceProtocol; address: string; port: number }> = [];
   if (device.port) endpoints.push({ protocol: 'airplay', address: device.address, port: device.port });
   if (device.mrpPort) endpoints.push({ protocol: 'mrp', address: device.mrpAddress ?? device.address, port: device.mrpPort });
   if (device.companionPort) endpoints.push({ protocol: 'companion', address: device.companionAddress ?? device.address, port: device.companionPort });

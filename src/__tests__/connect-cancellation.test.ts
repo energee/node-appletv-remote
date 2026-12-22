@@ -11,7 +11,7 @@ it('omits AirPlay endpoint-bearing progress even when private connection setup f
     queueMicrotask(() => this.emit('error', new Error('private endpoint unavailable')));
     return this;
   });
-  const connection = new AirPlayConnection('private-host', 7000, credentials, 0, false);
+  const connection = new AirPlayConnection('private-host', 7000, credentials, 0, undefined, false);
   await expect(connection.connect()).rejects.toThrow('private endpoint unavailable');
   expect(log).not.toHaveBeenCalled();
   connection.close();

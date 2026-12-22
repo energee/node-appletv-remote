@@ -10,9 +10,6 @@ const CONTROL_PROTOCOLS: readonly ControlProtocol[] = ['airplay', 'mrp', 'compan
 const PROTOCOLS: readonly Protocol[] = [...CONTROL_PROTOCOLS, 'raop'];
 const packageMetadata: { version: string } = createRequire(import.meta.url)('../../package.json');
 const libraryVersion = packageMetadata.version;
-interface FeatureSnapshotSession {
-  featureSnapshot?: () => Readonly<Partial<Record<SessionOperation, { availability: FeatureAvailability; provider?: ControlProtocol }>>>;
-}
 interface Finding { code: string; message: string; protocol?: Protocol }
 interface Hypothesis extends Finding { nextStep: string }
 interface DiagnosticService {
@@ -212,16 +209,10 @@ export async function diagnose(options: DiagnosticOptions): Promise<DiagnosticRe
     options.signal?.throwIfAborted();
     await session.connect();
     if (options.operation) {
-      report.operation.availability = session.featureAvailability(options.operation);
-      // Newer feature implementations expose selected-provider evidence without probing a command.
-      const compatibleSession: DeviceSession & FeatureSnapshotSession = session;
-      const snapshot = compatibleSession.featureSnapshot?.();
-      const feature = snapshot?.[options.operation];
-      if (feature) {
-        report.operation.selectedProvider = feature.provider ?? null;
-        report.operation.availability = feature.availability;
-        report.operation.selectionEvidence = 'feature-snapshot';
-      }
+      const feature = session.featureSnapshot()[options.operation];
+      report.operation.selectedProvider = feature.provider ?? null;
+      report.operation.availability = feature.availability;
+      report.operation.selectionEvidence = 'feature-snapshot';
     }
   } catch (error) {
     if (options.operation) report.operation.availability = 'unavailable';
