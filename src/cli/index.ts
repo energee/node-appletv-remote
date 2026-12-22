@@ -271,7 +271,8 @@ async function connectCached(record: DeviceRecord, accepts: (device: DiscoveredD
     const hints: EndpointHints = { name: device.name, model: device.model, address: device.address, port: device.port,
       companionAddress: device.companionAddress, companionPort: device.companionPort,
       mrpAddress: device.mrpAddress, mrpPort: device.mrpPort, mrpEnabled: device.mrpEnabled,
-      dmapAddress: device.dmapAddress, dmapPort: device.dmapPort, raopAddress: device.raopAddress, raopPort: device.raopPort };
+      dmapAddress: device.dmapAddress, dmapPort: device.dmapPort, dmapService: device.dmapService,
+      raopAddress: device.raopAddress, raopPort: device.raopPort };
     if (JSON.stringify(record.hints) !== JSON.stringify(hints)) { record.hints = hints; store.upsert(record); await store.save(); }
     return result;
   } catch (error) {
@@ -321,7 +322,8 @@ async function connectSession(deviceId?: string, operations?: readonly SessionOp
       companionAddress: companion?.companionAddress ?? companion?.address ?? device.companionAddress ?? device.address,
       companionPort: companion?.companionPort ?? companion?.port ?? device.companionPort,
       dmapAddress: dmap?.dmapAddress ?? dmap?.address ?? device.dmapAddress ?? device.address,
-      dmapPort: dmap?.dmapPort ?? dmap?.port ?? device.dmapPort };
+      dmapPort: dmap?.dmapPort ?? dmap?.port ?? device.dmapPort,
+      dmapService: dmap?.dmapService ?? device.dmapService };
   };
   const accepts = (device: DiscoveredDeviceInfo) => {
     try { new DeviceSession(configuredDevice(device), options); return true; } catch { return false; }
@@ -562,11 +564,11 @@ const OUTPUT_METHODS = { add: 'addOutputDevices', remove: 'removeOutputDevices',
 
 /**
  * `atv dmap-pair <local-ipv4>`: advertise this computer as a Remote on the given local IPv4 interface,
- * show a random PIN to enter on the selected legacy Apple TV, and store the resulting pairing GUID
+ * show a random PIN to enter on the selected Apple TV or desktop app, and store the resulting pairing GUID
  * under the selected device's ID. Fails on lockout or expiry; Ctrl+C cancels and closes the server.
  */
 async function cmdDmapPair(localAddress: string) {
-  console.log('Scanning for legacy (DMAP) Apple TVs...');
+  console.log('Scanning for DMAP Apple TVs and Music/iTunes...');
   const device = await selectDevice((await scan({ timeout: 5000 })).filter((d) => d.dmapPort),
     'No DMAP devices found.', (d) => `${d.name} (${d.dmapAddress ?? d.address}:${d.dmapPort}) [${d.deviceId}]`);
   if (!device) return;
@@ -583,7 +585,9 @@ async function cmdDmapPair(localAddress: string) {
   let guid: string;
   try {
     await pairing.start();
-    console.log(`On ${device.name}, open Settings > General > Remotes, choose "${controllerName}" and enter PIN ${pin}.`);
+    console.log(device.dmapService === 'desktop'
+      ? `In Music/iTunes on ${device.name}, enable Home Sharing, then choose "${controllerName}" in Remote pairing (if available) and enter PIN ${pin}.`
+      : `On ${device.name}, open Settings > General > Remotes, choose "${controllerName}" and enter PIN ${pin}.`);
     // DmapPairing has no completion event; poll until it pairs, locks out after five wrong PINs, or expires.
     for (;;) {
       try { guid = pairing.finish(); break; } catch (error) {

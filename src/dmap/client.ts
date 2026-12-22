@@ -32,9 +32,11 @@ export class DmapClient extends EventEmitter {
   private generation = 0;
   private loginPending?: Promise<void>;
   private latest?: DmapFields;
-  constructor(info: { address: string; dmapPort?: number; dmapAddress?: string }) {
+  private readonly desktop: boolean;
+  constructor(info: { address: string; dmapPort?: number; dmapAddress?: string; dmapService?: 'desktop' }) {
     super();
     if (!info.dmapPort) throw new Error('No DMAP port available');
+    this.desktop = info.dmapService === 'desktop';
     const headers = {
       Accept: '*/*', 'Client-DAAP-Version': '3.13', 'Client-ATV-Sharing-Version': '1.2',
       'Client-iTunes-Sharing-Version': '3.15', 'User-Agent': 'Remote/1021',
@@ -111,6 +113,7 @@ export class DmapClient extends EventEmitter {
   }
   private async control(command: string): Promise<void> { await this.request('POST', command, { 'prompt-id': '0' }); }
   private async prompt(command: string): Promise<void> {
+    this.requireNavigation();
     await this.request('POST', 'controlpromptentry', { 'prompt-id': '0' }, Buffer.concat([encodeDmap('cmbe', command), encodeDmap('cmcc', Buffer.from([0]))]));
   }
   async play(): Promise<void> { await this.control('play'); }
@@ -163,6 +166,7 @@ export class DmapClient extends EventEmitter {
 
   /** Seven pinned Remote touch events; always attempt release on the same session, preserving failures. */
   private async move(direction: 'up' | 'down' | 'left' | 'right'): Promise<void> {
+    this.requireNavigation();
     const vertical = direction === 'up' || direction === 'down';
     const decreasing = direction === 'up' || direction === 'left';
     const generation = this.generation;
@@ -182,6 +186,10 @@ export class DmapClient extends EventEmitter {
         try { await sendTouch(6); } catch (error) { if (!failed) throw error; }
       }
     }
+  }
+
+  private requireNavigation(): void {
+    if (this.desktop) throw new Error('Navigation is unsupported by desktop Music/iTunes');
   }
 
   async up(): Promise<void> { await this.move('up'); }
@@ -259,7 +267,8 @@ export class DmapClient extends EventEmitter {
    */
   capabilities(): Record<string, DmapCapability> {
     const result: Record<string, DmapCapability> = {};
-    for (const key of ['up', 'down', 'left', 'right', 'select', 'menu', 'topMenu', 'pushUpdates']) result[key] = 'available';
+    for (const key of ['up', 'down', 'left', 'right', 'select', 'menu', 'topMenu']) result[key] = this.desktop ? 'unsupported' : 'available';
+    result.pushUpdates = 'available';
     for (const key of ['play', 'pause', 'stop', 'playPause', 'next', 'previous', 'setPosition', 'setShuffle', 'setRepeat', 'skipForward', 'skipBackward', 'requestArtwork']) result[key] = 'unknown';
     for (const [key, tag] of Object.entries({ title: 'cann', artist: 'cana', album: 'canl', genre: 'cang', duration: 'cast', elapsedTime: 'cant', playbackState: 'caps', shuffleState: 'cash', repeatState: 'carp' })) result[key] = this.latest && Object.hasOwn(this.latest, tag) ? 'available' : 'unknown';
     const volume: DmapCapability = this.latest?.cavc === undefined ? 'unknown' : this.latest.cavc === 1 ? 'available' : 'unavailable';

@@ -9,7 +9,7 @@ import { PlaybackState } from '../../now-playing-info.js';
 const resources: { server: Server; client: DmapClient }[] = [];
 afterEach(async () => { for (const { server, client } of resources.splice(0)) { client.close(); await new Promise<void>((r) => server.close(() => r())); } });
 const login = Buffer.from('6d6c6f67000000186d73747400000004000000c86d6c69640000000400000007', 'hex');
-async function peer(handler: (url: URL, body: Buffer) => { status?: number; body?: Buffer }) {
+async function peer(handler: (url: URL, body: Buffer) => { status?: number; body?: Buffer }, desktop = false) {
   const seen: { url: URL; body: Buffer; method: string; headers: Record<string, unknown> }[] = [];
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = []; for await (const c of req) chunks.push(c);
@@ -18,9 +18,33 @@ async function peer(handler: (url: URL, body: Buffer) => { status?: number; body
     const reply = handler(url, body); res.writeHead(reply.status ?? 200); res.end(reply.body ?? Buffer.alloc(0));
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-  const client = new DmapClient({ address: '127.0.0.1', dmapPort: (server.address() as AddressInfo).port });
+  const client = new DmapClient({ address: '127.0.0.1', dmapPort: (server.address() as AddressInfo).port, dmapService: desktop ? 'desktop' : undefined });
   resources.push({ server, client }); return { client, seen };
 }
+
+it('controls an authorized desktop while rejecting navigation without a request', async () => {
+  const { client, seen } = await peer(url => ({ body: url.pathname === '/login' ? login : undefined }), true);
+  await client.connect('11111111-2222-3333-4444-555555555555');
+  await client.play(); await client.pause();
+  for (const method of ['up', 'down', 'left', 'right', 'select', 'menu', 'topMenu'] as const) {
+    expect(client.capabilities()[method]).toBe('unsupported');
+    await expect(client[method]()).rejects.toThrow(/unsupported/);
+  }
+  expect(seen.map(request => request.url.pathname)).toEqual(['/login', '/ctrl-int/1/play', '/ctrl-int/1/pause']);
+  client.close();
+  await expect(client.play()).rejects.toThrow(/not connected/);
+});
+
+it.each([401, 403])('clears desktop authorization after HTTP %s without leaking the UUID', async status => {
+  const { client, seen } = await peer(() => ({ status }), true);
+  const closed = vi.fn(); client.on('close', closed);
+  const uuid = '11111111-2222-3333-4444-555555555555';
+  await expect(client.connect(uuid)).rejects.toThrow(`DMAP login HTTP ${status}`);
+  await expect(client.play()).rejects.toThrow(/not connected/);
+  expect(closed).toHaveBeenCalledOnce();
+  expect(seen).toHaveLength(1);
+  expect(client.capabilities().title).toBe('unknown');
+});
 
 describe('DMAP session', () => {
   it('rejects modern credentials before opening a connection', async () => {

@@ -19,7 +19,7 @@ const status = (remaining: number, ...extra: Buffer[]) => encodeDmap('cmst', Buf
 ]));
 
 /** Loopback DMAP server; `onLogin` can hold a /login request (the initial connect login included). */
-async function peer(handler: (url: URL, body: Buffer) => Reply | Promise<Reply>, onLogin?: () => Promise<void>) {
+async function peer(handler: (url: URL, body: Buffer) => Reply | Promise<Reply>, onLogin?: () => Promise<void>, desktop = false) {
   const seen: { url: URL; method: string }[] = [];
   const server = createServer(async (req, res) => {
     for await (const _ of req) { /* drain */ }
@@ -30,7 +30,7 @@ async function peer(handler: (url: URL, body: Buffer) => Reply | Promise<Reply>,
     res.writeHead(reply.status ?? 200); res.end(reply.body ?? Buffer.alloc(0));
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-  const client = new DmapClient({ address: '127.0.0.1', dmapPort: (server.address() as AddressInfo).port });
+  const client = new DmapClient({ address: '127.0.0.1', dmapPort: (server.address() as AddressInfo).port, dmapService: desktop ? 'desktop' : undefined });
   resources.push({ server, client });
   await client.connect('0x0000000000000001');
   const commands = () => seen.filter((s) => s.url.pathname !== '/login');
@@ -146,7 +146,7 @@ describe('DMAP capabilities', () => {
 });
 
 describe('DMAP push updates', () => {
-  it('long-polls with the server revision without blocking commands', async () => {
+  it.each([false, true])('long-polls with the server revision without blocking commands (desktop: %s)', async desktop => {
     let hold!: () => void;
     const { client, commands } = await peer(async (url) => {
       if (!url.pathname.endsWith('playstatusupdate')) return {};
@@ -155,7 +155,7 @@ describe('DMAP push updates', () => {
       if (revision === '5') return { body: status(20000, encodeDmap('cmsr', u32(6)), encodeDmap('cann', 'Two')) };
       await new Promise<void>((r) => { hold = r; });
       return { body: status(10000, encodeDmap('cmsr', u32(7)), encodeDmap('cann', 'Late')) };
-    });
+    }, undefined, desktop);
     const updates: NowPlayingInfo[] = [];
     const errors: Error[] = [];
     client.on('nowPlaying', (info: NowPlayingInfo) => updates.push(info));

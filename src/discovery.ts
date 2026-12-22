@@ -1,5 +1,5 @@
 /**
- * Bonjour discovery of independent AirPlay, RAOP, Companion, standalone MRP and legacy DMAP services.
+ * Bonjour discovery of independent AirPlay, RAOP, Companion, standalone MRP and DMAP services.
  * Modern services join by compatible protocol identity, hostname, or address overlap; RAOP joins
  * AirPlay by the MAC in its `<MAC hex>@<name>` instance name.
  * DMAP requires a shared primary-protocol endpoint; mDNS associations are not authenticated.
@@ -63,6 +63,8 @@ export interface DiscoveredDeviceInfo {
   dmapPort?: number;
   /** Shared primary-protocol address when joined; caller-supplied endpoints require explicit trust. */
   dmapAddress?: string;
+  /** Desktop Music/iTunes service, not Apple TV hardware. */
+  dmapService?: 'desktop';
   /** AirPlay `psi` TXT value: the ID to pass to AppleTV output routing (add/remove/setOutputDevices). */
   airplayPsi?: string;
   /** `_raop._tcp` audio port; pass with raopAddress and raopTxt to `new RaopStream(...)`. */
@@ -77,7 +79,7 @@ export interface DiscoveredDeviceInfo {
   bonjourMetadata?: BonjourMetadata;
 }
 
-/** An Apple TV found by scan(). */
+/** A receiver or desktop media service found by scan(). */
 export class DiscoveredDevice {
   readonly name: string;
   readonly address: string;
@@ -99,6 +101,8 @@ export class DiscoveredDevice {
   dmapPort?: number;
   /** Shared primary-protocol address when joined; caller-supplied endpoints require explicit trust. */
   dmapAddress?: string;
+  /** Desktop Music/iTunes service, not Apple TV hardware. */
+  dmapService?: 'desktop';
   /** AirPlay `psi` TXT value: the ID to pass to AppleTV output routing (add/remove/setOutputDevices). */
   airplayPsi?: string;
   /** `_raop._tcp` audio port; pass with raopAddress and raopTxt to `new RaopStream(...)`. */
@@ -127,6 +131,7 @@ export class DiscoveredDevice {
     this.mrpAddress = info.mrpAddress;
     this.dmapPort = info.dmapPort;
     this.dmapAddress = info.dmapAddress;
+    this.dmapService = info.dmapService;
     this.airplayPsi = info.airplayPsi;
     this.raopPort = info.raopPort;
     this.raopAddress = info.raopAddress;
@@ -210,13 +215,20 @@ export async function scan(options: ScanOptions = {}): Promise<DiscoveredDevice[
 
     const collect = (): DiscoveredDevice[] => {
       const groups: RecordEntry[][] = [];
-      const priority = ['airplay', 'raop', 'mediaremotetv', 'companion-link', 'touch-able', 'appletv-v2'];
+      const priority = ['airplay', 'raop', 'mediaremotetv', 'companion-link', 'touch-able', 'appletv-v2', 'hscp'];
       const ordered = records.map(record => ({
         record, priority: priority.indexOf(record.type),
         key: JSON.stringify([record.ids, record.service.host, record.service.name, record.addresses, record.service.port]),
       })).sort((a, b) => a.priority - b.priority || a.key.localeCompare(b.key)).map(({ record }) => record);
       for (const record of ordered) {
         const matching = groups.filter((group) => {
+          // A desktop library is a separate control target, even on the same host as AirPlay.
+          if (record.type === 'hscp' || group[0].type === 'hscp') {
+            return group[0].type === record.type && group[0].service.name === record.service.name &&
+              group[0].service.port === record.service.port &&
+              group[0].service.host === record.service.host &&
+              record.addresses.some(address => group[0].addresses.includes(address));
+          }
           if (group.some(other => other.type === record.type && other.service.host && record.service.host &&
             other.service.host.toLowerCase() !== record.service.host.toLowerCase() &&
             !record.addresses.some(address => other.addresses.includes(address)))) return false;
@@ -244,7 +256,8 @@ export async function scan(options: ScanOptions = {}): Promise<DiscoveredDevice[
         const airplay = group.find((r) => r.type === 'airplay');
         const companion = group.find((r) => r.type === 'companion-link');
         const mrp = group.find((r) => r.type === 'mediaremotetv');
-        const dmap = group.find(r => r.type === 'touch-able') ?? group.find(r => r.type === 'appletv-v2');
+        const dmap = group.find(r => r.type === 'hscp') ?? group.find(r => r.type === 'touch-able') ?? group.find(r => r.type === 'appletv-v2');
+        const desktop = dmap?.type === 'hscp';
         const raop = group.find(r => r.type === 'raop');
         const primary = airplay ?? mrp ?? dmap ?? companion ?? raop!;
         const primaryAddresses = group.filter(record => record.type === primary.type &&
@@ -256,8 +269,9 @@ export async function scan(options: ScanOptions = {}): Promise<DiscoveredDevice[
         const build = Number(mrp?.txt.systembuildversion?.match(/^(\d+)[A-Z]/)?.[1]);
         const model = airplay?.txt.model ?? companion?.txt.rpmd ?? mrp?.txt.modelname ?? raop?.txt.am ?? supplemental[index]?.model ?? (dmap ? 'Legacy DMAP device' : 'Unknown');
         return new DiscoveredDevice({
-          name: primary === raop ? parseRaopName(raop.service.name)!.name :
-            primary.txt.ctln ?? primary.txt.name ?? primary.service.name ?? 'Unknown',
+          name: desktop ? dmap.txt['machine name'] || 'Music/iTunes' :
+            primary === raop ? parseRaopName(raop.service.name)!.name :
+              primary.txt.ctln ?? primary.txt.name ?? primary.service.name ?? 'Unknown',
           address: primary.addresses[0], port: airplay?.service.port ?? 0,
           deviceId: identifiers[0] ?? primary.service.host ?? primary.service.fqdn ?? primary.service.name,
           identifiers,
@@ -265,6 +279,7 @@ export async function scan(options: ScanOptions = {}): Promise<DiscoveredDevice[
           deviceInfo: advertisedDeviceInfo(model, airplay?.txt, mrp?.txt, raop?.ids[0]),
           bonjourMetadata: supplemental[index],
           dmapPort: dmapAddress ? dmap?.service.port : undefined, dmapAddress,
+          dmapService: desktop ? 'desktop' : undefined,
           companionPort: companion?.service.port, companionAddress: sharedAddress(companion),
           mrpPort: mrp?.service.port, mrpAddress: sharedAddress(mrp),
           mrpEnabled: mrp ? !(build >= 19) : undefined,
@@ -325,10 +340,12 @@ export async function scan(options: ScanOptions = {}): Promise<DiscoveredDevice[
       }
       if (!addresses.length || !service.port) return;
       if (type === 'companion-link' && txt.rpmd && !txt.rpmd.startsWith('AppleTV')) return;
-      const legacy = type === 'touch-able' || type === 'appletv-v2';
+      const legacy = type === 'touch-able' || type === 'appletv-v2' || type === 'hscp';
       const raopName = type === 'raop' ? parseRaopName(service.name) : undefined;
       if (type === 'raop' && !raopName) return;
-      const ids = (type === 'airplay' ? [txt.deviceid] : type === 'raop' ? [raopName!.mac] : type === 'companion-link' ? [txt.rpmrtid] : type === 'mediaremotetv' ? [txt.uniqueidentifier, txt.macaddress] : [service.name ? `dmap:${service.name}` : undefined]).filter((id): id is string => !!id);
+      // Never export the desktop instance name or Home Sharing TXT identifiers as identity.
+      const ids = (type === 'hscp' ? [`dmap-desktop:${addresses[0]}:${service.port}`] :
+        type === 'airplay' ? [txt.deviceid] : type === 'raop' ? [raopName!.mac] : type === 'companion-link' ? [txt.rpmrtid] : type === 'mediaremotetv' ? [txt.uniqueidentifier, txt.macaddress] : [service.name ? `dmap:${service.name}` : undefined]).filter((id): id is string => !!id);
       const identity = {
         mac: (type === 'airplay' ? txt.deviceid : type === 'raop' ? raopName!.mac :
           type === 'mediaremotetv' ? txt.macaddress : undefined)?.toLowerCase().replaceAll(':', ''),
@@ -342,7 +359,7 @@ export async function scan(options: ScanOptions = {}): Promise<DiscoveredDevice[
       if (!duplicate) records.push({ type, service, addresses, txt, ids, identity });
       scheduleUntil();
     };
-    for (const type of ['airplay', 'raop', 'companion-link', 'mediaremotetv', 'touch-able', 'appletv-v2']) {
+    for (const type of ['airplay', 'raop', 'companion-link', 'mediaremotetv', 'touch-able', 'appletv-v2', 'hscp']) {
       browsers.push(instance.find({ type, protocol: 'tcp' }, (service: Service) => add(type, service)));
     }
     // bonjour-service queries once; a lost reply hid a TV for the whole scan (~1 in 30 on hardware).

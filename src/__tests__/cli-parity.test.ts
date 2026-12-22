@@ -167,6 +167,16 @@ describe('DMAP', () => {
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining(`PIN ${captured.options?.pin}.`));
     // The shared FileStorage adapter atomically saves the new GUID; legacy files stay untouched.
   });
+  it('gives desktop pairing instructions instead of an Apple TV Settings menu', async () => {
+    const captured = mockPairing();
+    vi.mocked(scan).mockResolvedValue([{ name: 'Office Music', deviceId: 'dmap-desktop:192.0.2.5:3689',
+      address: '192.0.2.5', port: 0, model: 'Desktop Music/iTunes', dmapPort: 3689, dmapService: 'desktop' }]);
+    vi.spyOn(DmapPairing.prototype, 'finish').mockReturnValue('0xAAAAAAAAAAAAAAAA');
+    await run(['dmap-pair', '192.0.2.10']);
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining(`Remote pairing (if available) and enter PIN ${captured.options?.pin}.`));
+    expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining('Settings > General > Remotes'));
+    expect(DmapPairing.prototype.close).toHaveBeenCalledOnce();
+  });
   it('stops polling and reports a locked-out pairing', async () => {
     mockPairing();
     vi.spyOn(DmapPairing.prototype, 'finish').mockImplementation(() => { throw new Error('DMAP pairing locked after five wrong PINs'); });
