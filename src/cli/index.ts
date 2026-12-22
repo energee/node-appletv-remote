@@ -7,6 +7,7 @@
  */
 import { scan, normalizeTxt, type DiscoveredDeviceInfo } from '../discovery.js';
 import { parseTargets } from '../targeted-mdns.js';
+import { viewLog } from './log.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { AppleTV, Key, ShuffleState, RepeatState, contentItems, INPUT_ACTIONS } from '../appletv.js';
 import { MediaSubType, MediaType, PlaybackState } from '../now-playing-info.js';
@@ -816,6 +817,7 @@ function help(): void {
                                        Experimental: PCM16LE .pcm; compatible .wav; otherwise ffmpeg
                                        decodes/resamples local files and HTTP(S) URLs (pcm:https://... is raw PCM)
   atv --json <command> ...          Emit versioned JSON Lines (supports watch [device])
+  atv log [file|-] [--protocol name] [--event name] [--from ISO] [--to ISO] [--errors]
   atv watch [device]                Stream normalized state until interrupted
   atv remote | state | queue | messages | keyboard | companion-test [device]
   atv artwork [device] [output.jpg]
@@ -1108,7 +1110,10 @@ async function cmdJsonWatch(deviceId: string | undefined, writer: JsonLineWriter
             emit('connection', { transport: protocol === 'airplay' ? 'mrp' : protocol, state: 'connected' });
           }
         });
-        listen('transportError', ({ error, protocol }: { error: Error; protocol: ControlProtocol }) => emit('connection-error', jsonError(error), `${protocol}-error`));
+        listen('transportError', ({ error, protocol }: { error: Error; protocol: ControlProtocol }) => {
+          const transport = protocol === 'airplay' ? 'mrp' : protocol;
+          emit('connection-error', { ...jsonError(error), transport }, `${protocol}-error`);
+        });
         listen('nowPlaying', (info: NowPlayingInfo) => { observedPlayback = true; emit('playback', playbackData(info), 'playback'); });
         listen('volume', (volume: number | undefined) => {
           observedVolume = true;
@@ -1278,6 +1283,10 @@ export async function main(argv: string[], jsonInternal = false, context?: JsonO
   }
   const [cmd, ...args] = argv;
   if (!cmd || ['help', '--help', '-h'].includes(cmd)) { help(); return; }
+  if (cmd === 'log') {
+    if (jsonInternal) throw new Error('Unsupported in JSON mode: log');
+    return viewLog(args);
+  }
   let selectedOperation: SessionOperation;
   // Queries get a reply; every other operation ends with an unacknowledged send (HID key, `_tiC`, ...).
   let acknowledged = false;
