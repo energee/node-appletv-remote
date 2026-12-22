@@ -5,6 +5,7 @@ Every `atv` command, its arguments, and how it picks a device. `atv --help` prin
 ```bash
 atv scan [--host <ip>]...           # also query each known host's mDNS endpoint directly
 atv wizard                        # guided discovery, missing-service pairing and verification
+atv info [device]                  # normalized discovery information; no credentials required
 atv pair                          # AirPlay pairing (enter the PIN shown on the TV)
 atv companion-pair                # Companion pairing, needed for Companion-only controls/apps/accounts
 
@@ -140,6 +141,26 @@ included the transport cannot match those errors with `--protocol`.
 Malformed records, unknown versions and lines over 1 MiB are skipped and counted.
 Narrow the time window if more than 250,000 records match. Review timestamps
 and activity before sharing the summary; never share the raw capture.
+## Device information
+
+`atv info [device]` shows friendly/raw model, OS/version/build, hardware/output
+identifiers when known, and each advertised service's endpoint, enabled state,
+pairing policy and password requirement. `atv --json info [device]` uses the usual
+result envelope, with `information`, per-field `sources` and a `services` array.
+Missing metadata is `null` in JSON and `unknown` in human output; a known disabled
+service remains `false`. Unknown pairing/password policy does not mean pairing is
+unnecessary or a password is absent.
+
+Select by exact identifier, alias or name, or an unambiguous substring. With no
+selector, exactly one discovered device is required. This command always scans;
+it does not load credentials, connect, implicitly pair or dump TXT records. Reported
+services are discovery evidence, not a reachability or capability guarantee.
+Authenticated model/build updates require an explicit library `AppleTV.connect()`;
+discovery cannot supply fields the receiver did not advertise. Some builds do not
+include service-policy discovery; these accurately report policy as `unknown`.
+
+Info output intentionally includes local endpoints and device identifiers. Remove
+these before sharing it publicly; use redacted diagnostics for issue reports.
 
 ## JSON Lines mode
 
