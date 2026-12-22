@@ -9,6 +9,7 @@ import { scan, normalizeTxt, type DiscoveredDeviceInfo } from '../discovery.js';
 import { parseTargets } from '../targeted-mdns.js';
 import { viewLog } from './log.js';
 import { deviceInfoData, formatDeviceInfo, selectInfoDevice } from './info.js';
+import { diagnose, diagnosticArguments, formatDiagnostics } from './diagnostics.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { AppleTV, Key, ShuffleState, RepeatState, contentItems, INPUT_ACTIONS } from '../appletv.js';
 import { MediaSubType, MediaType, PlaybackState } from '../now-playing-info.js';
@@ -823,6 +824,8 @@ function help(): void {
   atv remote | state | queue | messages | keyboard | companion-test [device]
   atv artwork [device] [output.jpg]
   atv info [device]                 Normalized discovery details; never connects or pairs
+  atv diagnostics [device] [--connect] [--operation <operation>]
+                                      Redacted read-only report; connection checks require --connect
   atv help | --help | -h
 
 Remote keys (provider-dependent): ${COMMAND_NAMES.join(', ')}

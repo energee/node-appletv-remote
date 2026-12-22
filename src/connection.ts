@@ -223,7 +223,7 @@ export class AirPlayConnection extends MRPConnection {
 
   /** Write a progress line to stderr. */
   protected log(msg: string): void {
-    console.error(`[AirPlay] ${msg}`);
+    if (this.logProgress) console.error(`[AirPlay] ${msg}`);
   }
 
   // --- Pair-verify directly on the RTSP socket ---

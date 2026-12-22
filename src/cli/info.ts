@@ -35,7 +35,8 @@ export function selectInfoDevice(devices: readonly DiscoveredDeviceInfo[], selec
 /** A whitelist of normalized evidence: no raw TXT, credentials or protocol payloads. */
 export function deviceInfoData(device: DiscoveredDeviceInfo): DeviceInfoData {
   const snapshot = device.deviceInfo ?? advertisedDeviceInfo(device.model, { psi: device.airplayPsi ?? '' });
-  const policies = (device as DiscoveredDeviceInfo & { services?: ServicePolicies }).services;
+  const compatibleDevice: DiscoveredDeviceInfo & { services?: ServicePolicies } = device;
+  const policies = compatibleDevice.services;
   const endpoints: Array<{ protocol: InfoProtocol; address: string; port: number }> = [];
   if (device.port) endpoints.push({ protocol: 'airplay', address: device.address, port: device.port });
   if (device.mrpPort) endpoints.push({ protocol: 'mrp', address: device.mrpAddress ?? device.address, port: device.mrpPort });

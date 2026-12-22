@@ -65,6 +65,8 @@ export interface ConnectOptions {
    * Raise it (e.g. 500) if a command sent right after connecting is ignored.
    */
   settleMs?: number;
+  /** Default true; false suppresses AirPlay progress lines containing local endpoints. */
+  logProgress?: boolean;
 }
 
 /**
