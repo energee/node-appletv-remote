@@ -19,6 +19,7 @@ import { connectSocket, parseHTTPMessage } from '../connection.js';
 import { encodeDmap } from '../dmap/codec.js';
 import type { HAPSession } from '../util/hap-session.js';
 import type { HAPCredentials } from '../auth/types.js';
+import { controllerInfo, type ControllerInfo } from '../controller.js';
 
 /** Raw PCM chunks; finite by default, or explicitly live via openRaopRadio. Chunks are at most 65,536 bytes. */
 export type RaopPcmSource = Buffer | AsyncIterable<Buffer>;
@@ -230,8 +231,11 @@ export class RaopStream extends EventEmitter<{ nowPlaying: [snapshot: RaopNowPla
   private sequence = randomBytes(2).readUInt16BE();
   private timestamp = 66150;
   private readonly ssrc = randomBytes(4).readUInt32BE();
-  constructor(private address: string, private port: number, txt: Readonly<Record<string, string>>) {
+  private readonly controller: ControllerInfo;
+
+  constructor(private address: string, private port: number, txt: Readonly<Record<string, string>>, controller?: ControllerInfo) {
     super();
+    this.controller = controllerInfo(controller);
     if (!isIPv4(address) || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Expected IPv4 RAOP address and valid port');
     const has = (name: string, value: string) => txt[name]?.split(',').map(item => item.trim()).includes(value);
     this.textMetadata = !!has('md', '0');
@@ -422,7 +426,7 @@ export class RaopStream extends EventEmitter<{ nowPlaying: [snapshot: RaopNowPla
       });
       if (this.profile === 'airplay2') {
         airplay2 = await setupAirPlay2Audio(client, this.address, options.credentials, this.ssrc,
-          { timing: timing.address().port, control: control.address().port }, controller.signal);
+          { timing: timing.address().port, control: control.address().port }, controller.signal, this.controller);
         // Receivers may omit Session in this profile; '0' is sent instead, as the reference does (unverified on hardware).
         if (airplay2.session !== undefined && !/^[\w.-]+$/.test(airplay2.session)) throw new Error('Invalid RAOP session');
         this.session = airplay2.session ?? '0';

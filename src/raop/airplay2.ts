@@ -15,6 +15,7 @@ import type { HAPCredentials } from '../auth/types.js';
 import { HAPSession } from '../util/hap-session.js';
 import { openEventChannel } from '../util/event-channel.js';
 import type { RtspClient } from './stream.js';
+import { controllerPlistFields, type ControllerInfo } from '../controller.js';
 
 export interface AirPlay2Audio {
   /** Receiver UDP port for sealed audio packets (`dataPort`). */
@@ -43,11 +44,12 @@ function dictionary(body: Buffer, request: string): Record<string, unknown> {
 export const randomMac = (): string => randomBytes(6).toString('hex').match(/../g)!.join(':').toUpperCase();
 
 /** Base SETUP body: the sender identity (an iPhone, as the reference sends) plus its NTP timing port. Shared with `airplay-playback.ts`. */
-export function senderSetupBody(mac: string, timingPort: number): Buffer {
+export function senderSetupBody(mac: string, timingPort: number, controller: ControllerInfo = {}): Buffer {
   return bplistCreator({
     deviceID: mac, macAddress: mac, sessionUUID: randomUUID().toUpperCase(), timingPort,
     timingProtocol: 'NTP', isMultiSelectAirPlay: true, groupContainsGroupLeader: false,
     model: 'iPhone14,3', name: 'Node ATV', osBuildVersion: '20F66', osName: 'iPhone OS', osVersion: '16.5',
+    ...controllerPlistFields(controller),
     senderSupportsRelay: false, sourceVersion: '690.7.1', statsCollectionEnabled: false,
   });
 }
@@ -77,7 +79,8 @@ function port(value: unknown, name: string): number {
  * or `signal` aborts.
  */
 export async function setupAirPlay2Audio(client: RtspClient, host: string, credentials: HAPCredentials | undefined,
-  sessionId: number, localPorts: { timing: number; control: number }, signal: AbortSignal): Promise<AirPlay2Audio> {
+  sessionId: number, localPorts: { timing: number; control: number }, signal: AbortSignal,
+  controller?: ControllerInfo): Promise<AirPlay2Audio> {
   const keys = credentials ? await new PairVerify(host, 0, credentials, {
     post: async (path, body) => (await client.request('POST', { 'X-Apple-HKP': '3', 'Content-Type': 'application/octet-stream' }, body, signal, 5000, path)).body,
     destroy() {}, // The RTSP connection stays open for the encrypted session.
@@ -90,7 +93,7 @@ export async function setupAirPlay2Audio(client: RtspClient, host: string, crede
   client.socket.once('close', () => { keys.outputKey.fill(0); keys.inputKey.fill(0); });
   try {
     client.encryptWith(new HAPSession(keys.outputKey, keys.inputKey));
-    const base = await client.request('SETUP', PLIST, senderSetupBody(randomMac(), localPorts.timing), signal);
+    const base = await client.request('SETUP', PLIST, senderSetupBody(randomMac(), localPorts.timing, controller), signal);
     const eventPort = port(dictionary(base.body, 'SETUP').eventPort, 'eventPort');
     // `signal` cancels only the connect; once open, the caller sends TEARDOWN before closing it.
     events = await openEventChannel(host, eventPort, keys.sharedSecret, lost, signal);

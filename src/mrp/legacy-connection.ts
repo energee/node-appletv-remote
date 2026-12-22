@@ -8,6 +8,7 @@ import { decryptChaCha20, encryptChaCha20, generateNonce, hkdfSha512 } from '../
 import { TlvTag, tlvDecode } from '../util/tlv.js';
 import { encodeVarint, readLengthPrefixed } from '../util/data-stream.js';
 import { MRPConnection } from './connection.js';
+import type { ControllerInfo } from '../controller.js';
 import { MRPMessage, MessageType } from './messages.js';
 
 /** A direct MRP TCP connection for older tvOS, separate from AirPlay credentials. */
@@ -28,8 +29,8 @@ export class LegacyMRPConnection extends MRPConnection {
   private encryptionReady?: Promise<void>;
   private releaseEncryption?: () => void;
 
-  constructor(private host: string, private port: number, credentials: HAPCredentials, settleMs = 0) {
-    super(credentials, settleMs);
+  constructor(private host: string, private port: number, credentials: HAPCredentials, settleMs = 0, controller?: ControllerInfo) {
+    super(credentials, settleMs, controller);
   }
 
   /** Open, verify and subscribe; reject overlapping setup. Close cancels setup; await it before reuse. */
@@ -136,7 +137,7 @@ export class LegacyMRPConnection extends MRPConnection {
     const setup = new PairSetup(this.host, this.port, cachedCarrier, 'MRP PS M6');
     try {
       await this.open();
-      const deviceInfo = await MRPMessage.deviceInfo({ uniqueIdentifier: setup.clientId, name: 'Node ATV Remote' });
+      const deviceInfo = await this.deviceInfoMessage(setup.clientId);
       const response = this.waitForMRPMessage(MessageType.DeviceInfo);
       void this.sendMRPMessage(deviceInfo).catch(error => this.rejectMRPRequests(error));
       await response;

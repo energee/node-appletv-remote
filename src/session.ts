@@ -1,5 +1,6 @@
 /** Deterministic operation routing over independently authenticated, caller-configured transports. */
 import { EventEmitter } from 'node:events';
+import { controllerInfo, type ControllerInfo } from './controller.js';
 import { AppleTV, Key, PowerState, KeyboardFocusState, type Feature, type FeatureAvailability } from './appletv.js';
 import { DmapClient } from './dmap/client.js';
 import { Credentials } from './credentials.js';
@@ -58,6 +59,7 @@ export const KEY_OPERATIONS: Readonly<Record<Key, SessionOperation>> = {
   [Key.VolumeDown]: 'volumeDown', [Key.Suspend]: 'suspend', [Key.Wake]: 'wake',
 };
 export interface SessionOptions {
+  controller?: ControllerInfo;
   credentials: SessionCredentials;
   /** Omitted: open every eligible transport with its own credentials. Explicit entries default to required. */
   transports?: Partial<Record<ControlProtocol, { required?: boolean }>>;
@@ -115,6 +117,7 @@ export class DeviceSession extends EventEmitter {
   private readonly configured: ControlProtocol[];
   private readonly preferences: Partial<Record<SessionOperation, ControlProtocol>>;
   private readonly credentials: SessionCredentials;
+  private readonly controller: ControllerInfo;
   private readonly requirements: Partial<Record<ControlProtocol, { required?: boolean }>>;
   private readonly settleMs?: number;
   private readonly protocolOptions: Partial<Record<'airplay' | 'mrp', { settleMs?: number }>>;
@@ -124,6 +127,7 @@ export class DeviceSession extends EventEmitter {
   constructor(readonly device: DiscoveredDeviceInfo, options: SessionOptions) {
     super();
     this.credentials = { ...options.credentials };
+    this.controller = controllerInfo(options.controller);
     this.preferences = { ...options.preferences };
     this.requirements = options.transports ?? {};
     this.settleMs = options.settleMs;
@@ -181,7 +185,7 @@ export class DeviceSession extends EventEmitter {
       for (const protocol of this.configured) {
         if (generation !== this.generation) throw new Error('Session closed during setup');
         const client = protocol === 'dmap' ? new DmapClient(this.device) :
-          new AppleTV({ ...this.device, port: protocol === 'mrp' || protocol === 'companion' ? 0 : this.device.port });
+          new AppleTV({ ...this.device, port: protocol === 'mrp' || protocol === 'companion' ? 0 : this.device.port }, this.controller);
         const provider: Provider = { protocol, client, ready: false, closed: false, pendingState: {},
           required: this.requirements[protocol]?.required !== false, detach: () => {} };
         this.providers.set(protocol, provider);
