@@ -28,6 +28,7 @@ import { runWizard, terminalWizardIO } from './wizard.js';
 import { artworkArguments, type ArtworkArguments } from './artwork-options.js';
 import { AirPlayPlaybackSession } from '../airplay-playback.js';
 import { mediaArguments, runMediaPlayback, MediaPlaybackError } from './airplay-media.js';
+import { COMPANION_BUTTONS, DMAP_COMMANDS, commandCatalog, commandHelp, validateCommandSyntax } from './commands.js';
 import { Bonjour, type Service } from 'bonjour-service';
 import { readFileSync, writeFileSync, existsSync, realpathSync } from 'node:fs';
 import { isIPv4 } from 'node:net';
@@ -161,12 +162,13 @@ function scanHosts(args: string[]): string[] {
 
 /** Guided setup owns interruption without terminating before transport cleanup completes. */
 async function cmdWizard(): Promise<void> {
+  if (selectedStorage === undefined) throw new Error('No configured store; select --storage <path>');
   const controller = new AbortController();
   const interrupt = () => controller.abort(new Error('Setup interrupted'));
   process.on('SIGINT', interrupt);
   try {
     const result = await runWizard({
-      io: terminalWizardIO(interrupt), signal: controller.signal, storagePath: STORAGE_FILE, loadStore: storage,
+      io: terminalWizardIO(interrupt), signal: controller.signal, storagePath: selectedStorage, loadStore: storage,
     });
     if (result?.status === 'cancelled') process.exitCode = 130;
     else if (result?.status === 'partial' || result?.status === 'failed') process.exitCode = 1;
@@ -190,7 +192,7 @@ async function cmdPair() {
   const store = await storage();
   store.setHap(device.deviceId, device.port ? 'airplay' : 'mrp', hapCreds, deviceAliases(device));
   await store.save();
-  console.log(`Paired! Credentials saved to ${STORAGE_FILE}`);
+  console.log(`Paired! Credentials saved to ${store.path}`);
 }
 
 /**
@@ -335,11 +337,6 @@ async function connectSession(deviceId?: string, operations?: readonly SessionOp
   }, context?.signal, retry);
 }
 
-/** Companion-only buttons exposed by `command`; no MRP connection is needed. */
-const COMPANION_BUTTONS = {
-  channel_up: 'channelUp', channel_down: 'channelDown', screensaver: 'screensaver',
-  guide: 'guide', page_up: 'pageUp', page_down: 'pageDown',
-} as const;
 
 
 /**
@@ -509,7 +506,7 @@ async function cmdCompanionPair() {
   const store = await storage();
   store.setHap(device.deviceId, 'companion', companionCreds, deviceAliases(device));
   await store.save();
-  console.log(`Companion paired! Credentials saved to ${STORAGE_FILE}`);
+  console.log(`Companion paired! Credentials saved to ${store.path}`);
 }
 
 /** `atv companion-test [device]`: connect over Companion with stored credentials and print events until Ctrl+C. */
@@ -577,12 +574,6 @@ async function cmdKeyboard(deviceId?: string) {
 /** `atv output` verbs mapped to AppleTV routing methods (`list` is handled separately). */
 const OUTPUT_METHODS = { add: 'addOutputDevices', remove: 'removeOutputDevices', set: 'setOutputDevices' } as const;
 
-/** DMAP CLI command names mapped to DmapClient methods (`state` is handled separately). */
-const DMAP_COMMANDS = {
-  up: 'up', down: 'down', left: 'left', right: 'right', select: 'select', menu: 'menu', top_menu: 'topMenu',
-  play: 'play', pause: 'pause', stop: 'stop', play_pause: 'playPause', next: 'next', previous: 'previous',
-  volume_up: 'volumeUp', volume_down: 'volumeDown',
-} as const;
 
 /**
  * `atv dmap-pair <local-ipv4>`: advertise this computer as a Remote on the given local IPv4 interface,
@@ -624,7 +615,7 @@ async function cmdDmapPair(localAddress: string) {
   record.credentials = { ...record.credentials, dmap: { guid } };
   store.upsert(record);
   await store.save();
-  console.log(`Paired! Pairing GUID saved to ${STORAGE_FILE}`);
+  console.log(`Paired! Pairing GUID saved to ${store.path}`);
 }
 
 /** `atv dmap <command|state> [device]`: log in with a stored GUID, then close. */
@@ -778,70 +769,7 @@ async function cmdSettings(args: string[], json: boolean): Promise<JsonCommandRe
 
 /** Print the CLI syntax; no discovery or credential loading occurs. */
 function help(): void {
-  console.log(`Usage:
-  atv scan [--host <ip>]...         # find Apple TVs; query known mDNS hosts directly too
-  atv wizard                        Guided device and service setup (interactive terminal)
-  atv pair | companion-pair
-  atv settings list <device>
-  atv settings set <device> <key> <value>
-  atv settings reset <device> <key>
-  atv unpair <device> (--protocol <protocol> | --all) [--yes]
-  atv [--storage <path> | --no-storage] <command> ...
-  atv command <key> [action] [device]  Send a routed key or Companion button (alias: cmd);
-                                       action: singleTap (default), doubleTap, hold
-                                       (case-insensitive)
-  atv play-file <path> [device] [--address <local-ip>] [--position <seconds>]
-                                       [--startup-timeout <seconds>] [--timeout <seconds>]
-                                       Serve one file only while its AirPlay session is alive
-  atv play-url <http(s)-url> [device] [--position <seconds>]
-                                       [--startup-timeout <seconds>] [--timeout <seconds>]
-                                       Own AirPlay playback until stopped; Ctrl+C cancels
-  atv stop [device]
-  atv seek <seconds> [device]          Absolute position, >= 0
-  atv skip-forward <seconds> [device]  Positive interval
-  atv skip-backward <seconds> [device] Positive interval
-  atv shuffle <off|albums|songs> [device]
-  atv repeat <off|track|all> [device]
-  atv volume <0..100> [device]
-  atv text <set|append> <text> [device] Quote text, including "" for empty text
-  atv text clear [device]
-  atv text get [device]                Read focused text without editing it
-  atv text focus [device]              Print focused, unfocused, or unknown
-  atv app list [device]
-  atv app launch <bundle-id-or-url> [device]
-  atv account list [device]
-  atv account switch <account-id> [device]
-  atv power [device]                   Print on, off, or unknown
-  atv features [--include-unsupported] [device]
-                                       Current-session features, availability and provider; no action probes
-                                       supported = positive evidence; unknown = no evidence yet
-                                       unavailable = not usable now; unsupported = no implementation/support
-                                       Only configured session providers are considered
-  atv click [action] [device]          Companion touch click; action as for command
-  atv swipe <x1> <y1> <x2> <y2> <ms> [device]
-                                       Companion swipe; integer coordinates 0..1000, 1..60000 ms
-  atv output list [device]             Selected outputs (tab-separated ID and name)
-  atv output <add|remove|set> <id[,id...]> [device]
-                                       ID = the receiver's AirPlay "psi" UUID, shown by "atv scan";
-                                       its deviceid (MAC) or pi will time out
-  atv dmap-pair <local-ipv4>           Pair a legacy (DMAP) Apple TV; address is THIS computer's
-  atv dmap <command|state> [device]    Legacy DMAP control: ${Object.keys(DMAP_COMMANDS).join(', ')}
-  atv raop-stream <ipv4> <file-or-url> [--device <paired-selector>]
-                                       Experimental: PCM16LE .pcm; compatible .wav; otherwise ffmpeg
-                                       decodes/resamples local files and HTTP(S) URLs (pcm:https://... is raw PCM)
-  atv --json <command> ...          Emit versioned JSON Lines (supports watch [device])
-  atv log [file|-] [--protocol name] [--event name] [--from ISO] [--to ISO] [--errors]
-  atv watch [device]                Stream normalized state until interrupted
-  atv remote | state | queue | messages | keyboard | companion-test [device]
-  atv artwork [device] [output.jpg] [--width <pixels>] [--height <pixels>]
-                                       Positive integer hints; one dimension sets both MRP bounds
-  atv info [device]                 Normalized discovery details; never connects or pairs
-  atv diagnostics [device] [--connect] [--operation <operation>]
-                                      Redacted read-only report; connection checks require --connect
-  atv help | --help | -h
-
-Remote keys (provider-dependent): ${COMMAND_NAMES.join(', ')}
-Companion buttons: ${Object.keys(COMPANION_BUTTONS).join(', ')}`);
+  console.log(commandHelp());
 }
 
 /** Enforce required arguments and a single optional device before any I/O. */
@@ -1307,13 +1235,19 @@ export async function main(argv: string[], jsonInternal = false, context?: JsonO
   }
   const [cmd, ...args] = argv;
   if (!cmd || ['help', '--help', '-h'].includes(cmd)) { help(); return; }
+  validateCommandSyntax(argv);
+  if (cmd === 'commands') {
+    if (jsonInternal) return { data: commandCatalog() };
+    return help();
+  }
   if (cmd === 'log') {
     if (jsonInternal) throw new Error('Unsupported in JSON mode: log');
     return viewLog(args);
   }
   if (cmd === 'diagnostics') {
     const options = diagnosticArguments(args);
-    const report = await diagnose({ ...options, storageFile: STORAGE_FILE, signal: context?.signal, register: context?.register });
+    if (selectedStorage === undefined) throw new Error('No configured store; select --storage <path>');
+    const report = await diagnose({ ...options, storageFile: selectedStorage, signal: context?.signal, register: context?.register });
     if (jsonInternal) return { data: { ...report } };
     console.log(formatDiagnostics(report));
     return;
