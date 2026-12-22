@@ -251,7 +251,7 @@ export class AirPlayPlaybackSession extends EventEmitter<{ close: [error?: Error
   private readonly dacp = randomBytes(8).toString('hex');
   private readonly rtspId = Math.floor(Math.random() * 0xffffffff);
   private failure?: Error;
-  private localFile?: LocalFileServer;
+  private localFile?: LocalFileServer | Awaited<ReturnType<typeof openLocalHls>>;
   private cleanup: Promise<void> = Promise.resolve();
 
 
@@ -447,7 +447,7 @@ export class AirPlayPlaybackSession extends EventEmitter<{ close: [error?: Error
       const state = received === 'playing' || received === 'paused' ? received : 'idle';
       if (received === 'stopped') {
         this.pushedState = 'stopped';
-        this.localFile?.close();
+        this.closeLocalFile();
         queueMicrotask(() => this.emit('end'));
       }
       if (info.rate !== undefined && (typeof info.rate !== 'number' || !Number.isFinite(info.rate))) throw new Error('Invalid playback rate');
@@ -469,7 +469,7 @@ export class AirPlayPlaybackSession extends EventEmitter<{ close: [error?: Error
     }
     else if (event.type === 'playbackState' && typeof event.name === 'string') {
       this.pushedState = event.name;
-      if (event.name === 'stopped') { this.localFile?.close(); queueMicrotask(() => this.emit('end')); }
+      if (event.name === 'stopped') { this.closeLocalFile(); queueMicrotask(() => this.emit('end')); }
       if (event.name === 'playing' || event.name === 'paused') {
         this.playbackStarted = true;
         this.startupWaiter?.resolve();
@@ -503,7 +503,7 @@ export class AirPlayPlaybackSession extends EventEmitter<{ close: [error?: Error
     this.startupWaiter?.reject(reason);
     for (const waiter of this.infoWaiters.values()) waiter.reject(reason);
     this.infoWaiters.clear();
-    this.cleanup = this.localFile?.close() ?? this.cleanup; this.localFile = undefined;
+    this.closeLocalFile();
     this.socket?.destroy(); this.events?.destroy();
     this.socket = undefined; this.events = undefined;
     this.cancelTimingBind?.(); this.cancelTimingBind = undefined;
