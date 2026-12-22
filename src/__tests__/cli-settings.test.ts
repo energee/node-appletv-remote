@@ -56,29 +56,6 @@ describe('local unpair', () => {
     await main(['unpair', 'Living Room', '--all']);
     expect(io.document.devices[0].credentials).toBeUndefined();
   });
-  it.each(['receiver:7000', '[::1]', 'password=secret', 'bad\\host', '-bad.local'])('rejects malformed endpoint %s before opening storage', async address => {
-    await expect(main(['settings', 'set', 'AA:BB', 'airplay.endpoint.address', address])).rejects.toThrow('Invalid setting value');
-    expect(io.reads).toEqual([]);
-  });
-  it.each(['receiver.local', '192.0.2.2', '2001:db8::1', 'fe80::1%en0', 'télévision.local'])('accepts socket host %s', async address => {
-    await main(['settings', 'set', 'AA:BB', 'airplay.endpoint.address', address]);
-    expect(io.document.devices[0].settings?.airplay?.endpoint?.address).toBe(address);
-  });
-  it('treats a flag-shaped device key as a selector, not storage configuration', async () => {
-    io.document.devices[0].key = '--no-storage';
-    await main(['settings', 'list', '--no-storage']);
-    expect(console.log).toHaveBeenCalledWith('airplay.settleMs\t20\tpersisted');
-  });
-  it('never displays credentials embedded in legacy endpoint hints in human or JSON output', async () => {
-    io.document.devices[0].hints!.address = 'http://user:SECRET@receiver';
-    await expect(main(['settings', 'list', 'AA:BB'])).rejects.toThrow('Invalid setting value');
-    expect(console.log).not.toHaveBeenCalled();
-    const lines: string[] = [];
-    vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: string, callback?: () => void) => { lines.push(String(chunk)); callback?.(); return true; }) as typeof process.stdout.write);
-    await main(['--json', 'settings', 'list', 'AA:BB']);
-    expect(JSON.parse(lines.join('')).type).toBe('error');
-    expect(lines.join('')).not.toContain('SECRET');
-  });
   it('cancels on end-of-input without leaving an unanswered prompt', async () => {
     io.answer = '<EOF>';
     await main(['unpair', 'AA:BB', '--all']);
@@ -151,7 +128,7 @@ describe('settings CLI', () => {
     await main(['settings', 'reset', 'AA:BB', 'dmap.endpoint.port']);
     expect(io.document.devices[0].settings?.dmap?.endpoint).toEqual({});
   });
-  it.each([['password', 'secret'], ['companion.settleMs', '1'], ['airplay.settleMs', '-1'], ['airplay.endpoint.port', '65536'], ['airplay.endpoint.port', '1x'], ['dmap.endpoint.address', 'http://user:password@host']])('rejects invalid %s without IO', async (key, value) => {
+  it.each([['password', 'secret'], ['companion.settleMs', '1'], ['airplay.settleMs', '-1'], ['airplay.endpoint.port', '65536'], ['airplay.endpoint.port', '1x'], ['dmap.endpoint.address', 'http://user:password@host'], ['raop.streaming.protocolVersion', '3'], ['raop.streaming.timingPort', '-1']])('rejects invalid %s without IO', async (key, value) => {
     await expect(main(['settings', 'set', 'AA:BB', key, value])).rejects.toThrow(/Unknown|Invalid/);
     expect(io.reads).toEqual([]);
   });
@@ -160,6 +137,47 @@ describe('settings CLI', () => {
     await main(['settings', 'set', selector, 'airplay.settleMs', '0']);
     expect(io.document.devices[0].settings?.airplay?.settleMs).toBe(0);
     expect(io.document.devices[1].settings?.airplay?.settleMs).toBe(30);
+  });
+  it('changes and resets the legacy DMAP display label without changing pairing keys', async () => {
+    await main(['settings', 'set', 'AA:BB', 'dmap.controllerName', 'My Remote']);
+    expect(io.document.devices[0].settings?.dmap?.controllerName).toBe('My Remote');
+    expect(console.log).toHaveBeenCalledWith('dmap.controllerName\tMy Remote\tpersisted');
+    await main(['settings', 'reset', 'AA:BB', 'dmap.controllerName']);
+    expect(io.document.devices[0].settings?.dmap?.controllerName).toBeUndefined();
+    expect(io.document.devices[0].credentials?.dmap?.guid).toBe('0x0123456789ABCDEF');
+  });
+  it('persists and resets typed streaming settings without changing authentication material', async () => {
+    await main(['settings', 'set', 'AA:BB', 'raop.streaming.protocolVersion', '2']);
+    await main(['settings', 'set', 'AA:BB', 'raop.streaming.timingPort', '6000']);
+    await expect(main(['settings', 'set', 'AA:BB', 'raop.streaming.controlPort', '6000'])).rejects.toThrow('must not share');
+    expect(io.document.devices[0].settings?.raop?.streaming).toEqual({ protocolVersion: '2', timingPort: 6000 });
+    await main(['settings', 'reset', 'AA:BB', 'raop.streaming.protocolVersion']);
+    expect(io.document.devices[0].settings?.raop?.streaming).toEqual({ timingPort: 6000 });
+    expect(io.document.devices[0].credentials?.dmap?.guid).toBe('0x0123456789ABCDEF');
+    expect(console.log).toHaveBeenCalledWith('raop.streaming.protocolVersion\tauto\tdefault');
+  });
+  it.each(['receiver:7000', '[::1]', 'password=secret', 'bad\\host', '-bad.local'])('rejects malformed endpoint %s before opening storage', async address => {
+    await expect(main(['settings', 'set', 'AA:BB', 'airplay.endpoint.address', address])).rejects.toThrow('Invalid setting value');
+    expect(io.reads).toEqual([]);
+  });
+  it.each(['receiver.local', '192.0.2.2', '2001:db8::1', 'fe80::1%en0', 'télévision.local'])('accepts socket host %s', async address => {
+    await main(['settings', 'set', 'AA:BB', 'airplay.endpoint.address', address]);
+    expect(io.document.devices[0].settings?.airplay?.endpoint?.address).toBe(address);
+  });
+  it('treats a flag-shaped device key as a selector, not storage configuration', async () => {
+    io.document.devices[0].key = '--no-storage';
+    await main(['settings', 'list', '--no-storage']);
+    expect(console.log).toHaveBeenCalledWith('airplay.settleMs\t20\tpersisted');
+  });
+  it('never displays credentials embedded in legacy endpoint hints in human or JSON output', async () => {
+    io.document.devices[0].hints!.address = 'http://user:SECRET@receiver';
+    await expect(main(['settings', 'list', 'AA:BB'])).rejects.toThrow('Invalid setting value');
+    expect(console.log).not.toHaveBeenCalled();
+    const lines: string[] = [];
+    vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: string, callback?: () => void) => { lines.push(String(chunk)); callback?.(); return true; }) as typeof process.stdout.write);
+    await main(['--json', 'settings', 'list', 'AA:BB']);
+    expect(JSON.parse(lines.join('')).type).toBe('error');
+    expect(lines.join('')).not.toContain('SECRET');
   });
   it('rejects ambiguous or missing selectors without writing', async () => {
     await expect(main(['settings', 'list', 'living'])).rejects.toThrow('ambiguous');

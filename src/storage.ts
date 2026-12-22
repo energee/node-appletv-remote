@@ -7,6 +7,9 @@ import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, basename, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { HAPCredentials } from './auth/types.js';
+import { resolveProtocolSettings, validateProtocolSettings, validateProtocolSettingsUpdate } from './protocol-settings.js';
+import type { ProtocolSettingsMap, ProtocolSettings, RaopProtocolSettings } from './protocol-settings.js';
+export type { ProtocolSettingsMap, ProtocolEndpoint, ProtocolSettings, AirplayProtocolSettings, MrpProtocolSettings, CompanionProtocolSettings, DmapProtocolSettings, RaopProtocolSettings, StreamingSettings } from './protocol-settings.js';
 
 export const STORAGE_VERSION = 1;
 export type Protocol = 'airplay' | 'mrp' | 'companion' | 'raop' | 'dmap';
@@ -18,8 +21,7 @@ export type ProtocolCredentials = Partial<Record<'airplay' | 'mrp' | 'companion'
   dmap?: { guid: string };
 };
 export interface EndpointHints { name?: string; model?: string; address?: string; port?: number; companionAddress?: string; companionPort?: number; mrpAddress?: string; mrpPort?: number; mrpEnabled?: boolean; dmapAddress?: string; dmapPort?: number; raopAddress?: string; raopPort?: number; }
-export interface ProtocolSettings { endpoint?: Partial<EndpointHints>; settleMs?: number; controllerName?: string; }
-export type DeviceSettings = Partial<Record<Protocol, ProtocolSettings>>;
+export type DeviceSettings = Partial<ProtocolSettingsMap>;
 export interface DeviceRecord { key: string; aliases: string[]; credentials?: ProtocolCredentials; settings?: DeviceSettings; hints?: EndpointHints; }
 /**
  * Version 1 preserves unrecognized fields when it rewrites a valid document so a
@@ -27,11 +29,18 @@ export interface DeviceRecord { key: string; aliases: string[]; credentials?: Pr
  */
 export interface StorageDocument { version: typeof STORAGE_VERSION; devices: DeviceRecord[]; }
 export interface StorageAdapter { load(): Promise<StorageDocument | undefined>; save(document: StorageDocument): Promise<void>; }
-export interface ConnectionResolution { protocol: Protocol; endpoint: EndpointHints; credentials?: HAPCredentials; dmapGuid?: string; raop?: { clientId: string; seed: Buffer }; settleMs?: number; controllerName?: string; }
-export interface ResolveOptions extends ProtocolSettings { credentials?: HAPCredentials; dmapGuid?: string; raop?: { clientId: string; seed: Buffer }; }
+export type ConnectionResolution<P extends Protocol = Protocol> = {
+  protocol: P; endpoint: EndpointHints; credentials?: HAPCredentials; dmapGuid?: string; raop?: { clientId: string; seed: Buffer };
+} & Omit<ProtocolSettingsMap[P], 'endpoint'>;
+export type ResolveOptions<P extends Protocol = Protocol> = ProtocolSettingsMap[P] & {
+  credentials?: HAPCredentials; dmapGuid?: string; raop?: { clientId: string; seed: Buffer };
+};
 export interface FileStorageOptions { mode?: number; }
 
 function clone<T>(value: T): T { return structuredClone(value); }
+function definedFields<T extends object>(value: T): T {
+  return Object.fromEntries(Object.entries(value).filter(([, field]) => field !== undefined)) as T;
+}
 function bad(message: string): never { throw new Error(`Invalid storage document: ${message}`); }
 function hex(value: unknown, length: number, label: string): string {
   if (typeof value !== 'string' || value.length !== length * 2 || !/^[0-9a-f]+$/i.test(value)) bad(`${label} must be a ${length}-byte hex value`);
@@ -86,8 +95,7 @@ function validate(document: unknown): asserts document is StorageDocument {
       if (!['airplay', 'mrp', 'companion', 'dmap', 'raop'].includes(protocol) || !settings || typeof settings !== 'object' || Array.isArray(settings)) bad('settings must be protocol objects');
       const value = settings as ProtocolSettings;
       endpoint(value.endpoint, `${protocol}.endpoint`);
-      if (value.settleMs !== undefined && ((protocol !== 'airplay' && protocol !== 'mrp') || !Number.isFinite(value.settleMs) || value.settleMs < 0)) bad('settleMs is supported only by airplay/mrp');
-      if (value.controllerName !== undefined && (protocol !== 'dmap' || typeof value.controllerName !== 'string' || !value.controllerName)) bad('controllerName is supported only by dmap');
+      validateProtocolSettings(protocol as Protocol, settings);
     }
   }
 }
@@ -117,18 +125,22 @@ export class DeviceStorage {
   private ready(): void { if (!this.loaded) throw new Error('Storage must be loaded before use'); }
   get dirty(): boolean { return this.revision !== this.savedRevision; }
   records(): readonly DeviceRecord[] { this.ready(); return clone(this.document.devices); }
-  private indexOf(key: string): number { const lower = key.toLowerCase(); return this.document.devices.findIndex(record => record.key.toLowerCase() === lower); }
+  private indexOf(key: string, aliases = false): number {
+    const lower = key.toLowerCase();
+    return this.document.devices.findIndex(record => record.key.toLowerCase() === lower ||
+      aliases && record.aliases.some(alias => alias.toLowerCase() === lower));
+  }
   get(keyOrAlias: string): DeviceRecord | undefined { this.ready(); const lower = keyOrAlias.toLowerCase(); return clone(this.document.devices.find(record => record.key.toLowerCase() === lower || record.aliases.some(alias => alias.toLowerCase() === lower))); }
   /** Finds a record only when aliases select exactly one record. */
   resolve(alias: string): DeviceRecord | undefined { return this.get(alias); }
   upsert(record: DeviceRecord): void { this.ready(); const index = this.indexOf(record.key); const existing = index < 0 ? undefined : this.document.devices[index]!; const merged: DeviceRecord = existing ? { ...existing, ...record, credentials: record.credentials ? { ...existing.credentials, ...record.credentials } : existing.credentials, settings: record.settings ? { ...existing.settings, ...record.settings } : existing.settings, hints: record.hints ?? existing.hints } : record; validate({ version: STORAGE_VERSION, devices: [...this.document.devices.filter((_, i) => i !== index), merged] }); if (existing && JSON.stringify(existing) === JSON.stringify(merged)) return; if (index < 0) this.document.devices.push(clone(merged)); else this.document.devices[index] = clone(merged); this.revision++; }
-  remove(key: string): boolean { this.ready(); const index = this.indexOf(key); if (index < 0) return false; this.document.devices.splice(index, 1); this.revision++; return true; }
+  remove(key: string): boolean { this.ready(); const index = this.indexOf(key, true); if (index < 0) return false; this.document.devices.splice(index, 1); this.revision++; return true; }
   setHap(key: string, protocol: 'airplay' | 'mrp' | 'companion', credentials: HAPCredentials, aliases = [key]): void { const record = this.get(key) ?? { key, aliases }; record.credentials = { ...record.credentials, [protocol]: encodeHap(credentials) }; this.upsert(record); }
   hap(key: string, protocol: 'airplay' | 'mrp' | 'companion'): HAPCredentials | undefined { const value = this.get(key)?.credentials?.[protocol]; return value ? decodeHap(value) : undefined; }
   /** Explicitly remove one protocol credential; omitted fields never erase secrets. */
   removeCredential(key: string, protocol: keyof ProtocolCredentials): boolean {
     this.ready();
-    const index = this.indexOf(key);
+    const index = this.indexOf(key, true);
     const existing = index < 0 ? undefined : this.document.devices[index]!;
     if (!existing?.credentials?.[protocol]) return false;
     const credentials = { ...existing.credentials };
@@ -144,7 +156,7 @@ export class DeviceStorage {
   /** Explicitly remove one protocol's settings while retaining all other settings. */
   removeSettings(key: string, protocol: Protocol): boolean {
     this.ready();
-    const index = this.indexOf(key);
+    const index = this.indexOf(key, true);
     const existing = index < 0 ? undefined : this.document.devices[index]!;
     if (!existing?.settings?.[protocol]) return false;
     const settings = { ...existing.settings };
@@ -157,17 +169,54 @@ export class DeviceStorage {
     this.revision++;
     return true;
   }
+  /** Update one service in memory only. Save explicitly to opt into persistence. */
+  setSettings<P extends Protocol>(key: string, protocol: P, update: ProtocolSettingsMap[P]): void {
+    const record = this.get(key);
+    if (!record) throw new Error('No storage record matches the selected device');
+    validateProtocolSettingsUpdate(protocol, update);
+    const changes = definedFields(update);
+    const previous = record.settings?.[protocol];
+    const settings = { ...previous, ...changes } as ProtocolSettingsMap[P];
+    if (changes.endpoint !== undefined) {
+      const endpoint: Partial<EndpointHints> = { ...previous?.endpoint, ...definedFields(changes.endpoint) };
+      if (protocol !== 'airplay') {
+        if (changes.endpoint.address !== undefined) delete endpoint[`${protocol}Address` as keyof EndpointHints];
+        if (changes.endpoint.port !== undefined) delete endpoint[`${protocol}Port` as keyof EndpointHints];
+      }
+      settings.endpoint = endpoint;
+    }
+    // TypeScript cannot narrow a generic protocol key; the update was validated above.
+    const raopUpdate = changes as RaopProtocolSettings;
+    if (protocol === 'raop' && raopUpdate.streaming !== undefined) {
+      const previousRaop = previous as RaopProtocolSettings | undefined;
+      const nextRaop = settings as RaopProtocolSettings;
+      nextRaop.streaming = { ...previousRaop?.streaming, ...definedFields(raopUpdate.streaming) };
+    }
+    validateProtocolSettings(protocol, settings);
+    this.upsert({ ...record, settings: { ...record.settings, [protocol]: settings } });
+  }
+  /** Resolve only typed non-secret settings; never include credentials or unknown adapter fields. */
+  resolveSettings<P extends Protocol>(key: string, protocol: P, explicit: ProtocolSettingsMap[P] = {}): ProtocolSettingsMap[P] {
+    const record = this.get(key);
+    if (!record) throw new Error('No storage record matches the selected device');
+    return resolveProtocolSettings(protocol, record.settings?.[protocol], explicit);
+  }
   /** Resolve explicit options over stored protocol settings over nonsecret discovery hints. */
-  resolveConnection(key: string, protocol: Protocol, explicit: ResolveOptions = {}): ConnectionResolution {
+  resolveConnection<P extends Protocol>(key: string, protocol: P, explicit: ResolveOptions<P> = {}): ConnectionResolution<P> {
     const record = this.get(key);
     if (!record) throw new Error(`No storage record matches "${key}"`);
-    const stored = record.settings?.[protocol] ?? {};
-    const endpoint = { ...record.hints, ...stored.endpoint, ...explicit.endpoint };
-    const storedCredentials = protocol === 'airplay' || protocol === 'mrp' || protocol === 'companion' ? this.hap(record.key, protocol) : undefined;
-    const credentials = explicit.credentials ?? storedCredentials;
+    const settings = resolveProtocolSettings(protocol, record.settings?.[protocol], explicit);
+    const endpoint = { ...record.hints };
+    const addressField = protocol === 'airplay' ? 'address' : `${protocol}Address` as keyof EndpointHints;
+    const portField = protocol === 'airplay' ? 'port' : `${protocol}Port` as keyof EndpointHints;
+    if (settings.endpoint?.address !== undefined) Object.assign(endpoint, { [addressField]: settings.endpoint.address });
+    if (settings.endpoint?.port !== undefined) Object.assign(endpoint, { [portField]: settings.endpoint.port });
+    const encoded = protocol === 'airplay' || protocol === 'mrp' || protocol === 'companion' ?
+      record.credentials?.[protocol as 'airplay' | 'mrp' | 'companion'] : undefined;
+    const credentials = explicit.credentials ?? (encoded === undefined ? undefined : decodeHap(encoded));
     const dmapGuid = explicit.dmapGuid ?? (protocol === 'dmap' ? record.credentials?.dmap?.guid : undefined);
     const raop = explicit.raop ?? (protocol === 'raop' && record.credentials?.raop ? { clientId: record.credentials.raop.clientId, seed: Buffer.from(record.credentials.raop.seed, 'hex') } : undefined);
-    return { protocol, endpoint, credentials, dmapGuid, raop, settleMs: explicit.settleMs ?? stored.settleMs, controllerName: explicit.controllerName ?? stored.controllerName };
+    return { ...settings, protocol, endpoint, credentials, dmapGuid, raop } as ConnectionResolution<P>;
   }
   async save(): Promise<void> { this.ready(); if (!this.dirty) return; const revision = this.revision; const snapshot = clone(this.document); validate(snapshot); await this.adapter.save(snapshot); if (this.revision === revision) this.savedRevision = revision; }
 }

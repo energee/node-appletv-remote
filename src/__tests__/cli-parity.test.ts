@@ -70,6 +70,17 @@ describe('persisted endpoint isolation', () => {
   });
 });
 
+describe('persisted control settings', () => {
+  it('uses the configured endpoint and delay in the control connection', async () => {
+    vi.stubEnv('ATV_SETTLE_MS', undefined);
+    vi.spyOn(AppleTV.prototype, 'sendKeyCommand').mockResolvedValue(undefined);
+    raop.settings = { airplay: { settleMs: 33, endpoint: { address: '192.0.2.22', port: 7002 } } };
+    await run(['command', 'up', 'device']);
+    expect(AppleTV.prototype.connect).toHaveBeenCalledWith(expect.anything(), { settleMs: 33 });
+    expect(vi.mocked(AppleTV.prototype.connect).mock.instances[0]).toMatchObject({ address: '192.0.2.22', port: 7002 });
+  });
+});
+
 describe('button action modes', () => {
   it.each([
     ['command', 'play', 'hold'], ['command', 'home_hold', 'doubleTap'], ['command', 'up', 'bogus', 'device'],
@@ -133,22 +144,26 @@ describe('DMAP', () => {
     expect(DmapClient.prototype.close).toHaveBeenCalledOnce();
   });
   /** Mock one legacy TV and capture the options DmapPairing was started with. */
-  function mockPairing(): { options?: { address: string; pin: string } } {
-    vi.mocked(scan).mockResolvedValue([{ name: 'Old TV', deviceId: 'dmap:old', address: '192.0.2.5', port: 0, model: 'Legacy DMAP device', dmapPort: 3689 }] as never);
-    const captured: { options?: { address: string; pin: string } } = {};
+  function mockPairing(): { options?: { name: string; address: string; pin: string } } {
+    vi.mocked(scan).mockResolvedValue([{ name: 'Old TV', deviceId: 'device', address: '192.0.2.5', port: 0, model: 'Legacy DMAP device', dmapPort: 3689 }] as never);
+    const captured: { options?: { name: string; address: string; pin: string } } = {};
     vi.spyOn(DmapPairing.prototype, 'start').mockImplementation(async function (this: DmapPairing) {
-      captured.options = (this as unknown as { options: { address: string; pin: string } }).options;
+      // Test-only inspection of the pairing instance's private constructor options.
+      const pairing = this as unknown as { options: { name: string; address: string; pin: string } };
+      captured.options = pairing.options;
     });
     vi.spyOn(DmapPairing.prototype, 'close').mockResolvedValue(undefined);
     return captured;
   }
   it('pairs by advertising a remote and stores the GUID for the selected device', async () => {
+    raop.settings = { dmap: { controllerName: 'My Remote' } };
     const captured = mockPairing();
     vi.spyOn(DmapPairing.prototype, 'finish').mockReturnValue('0xAAAAAAAAAAAAAAAA');
     await run(['dmap-pair', '192.0.2.10']);
     expect(DmapPairing.prototype.start).toHaveBeenCalledOnce();
     expect(DmapPairing.prototype.close).toHaveBeenCalledOnce();
     expect(captured.options?.address).toBe('192.0.2.10');
+    expect(captured.options?.name).toBe('My Remote');
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining(`PIN ${captured.options?.pin}.`));
     // The shared FileStorage adapter atomically saves the new GUID; legacy files stay untouched.
   });
@@ -180,6 +195,20 @@ describe('DMAP', () => {
 });
 
 describe('RAOP streaming', () => {
+  it('passes persisted streaming configuration to the actual sender options with separate credentials', async () => {
+    raop.settings = { raop: { streaming: { protocolVersion: '2', timingPort: 6000, controlPort: 6001 } } };
+    raop.services = [{ addresses: ['192.0.2.7'], port: 7000, txt: { ft: '0x0,0x40' } }];
+    await run(['raop-stream', '192.0.2.7', 'track.pcm', '--device', 'device']);
+    expect(raop.stream).toHaveBeenCalledWith(expect.any(Buffer), expect.objectContaining({
+      protocolVersion: '2', timingPort: 6000, controlPort: 6001, credentials: expect.objectContaining({ clientId: 'client' }),
+    }));
+  });
+  it('rejects invalid persisted streaming configuration before taking ownership of a source', async () => {
+    raop.settings = { raop: { streaming: { timingPort: 6000, controlPort: 6000 } } };
+    await expect(run(['raop-stream', '192.0.2.7', 'track.pcm', '--device', 'device'])).rejects.toThrow('must not share');
+    expect(raopInput.open).not.toHaveBeenCalled();
+    expect(raop.created).toHaveLength(0);
+  });
   it.each([
     { profile: 'airplay2', txt: { ft: '0x0,0x40' }, selection: [] },
     { profile: 'legacy', txt: {}, selection: ['--device', 'device'] },
