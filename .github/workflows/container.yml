@@ -1,7 +1,18 @@
 name: Container
 on:
   pull_request:
-    paths: [Dockerfile, .dockerignore, scripts/smoke-container.sh, .github/workflows/container.yml, package.json, pnpm-lock.yaml]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - .github/workflows/container.yml
+      - scripts/smoke-container.sh
+      - scripts/gen-proto.mjs
+      - src/**
+      - tsconfig.json
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - LICENSE
   push:
     tags: ['v*']
 
