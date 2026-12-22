@@ -790,6 +790,9 @@ function help(): void {
   atv command <key> [action] [device]  Send a routed key or Companion button (alias: cmd);
                                        action: singleTap (default), doubleTap, hold
                                        (case-insensitive)
+  atv play-file <path> [device] [--address <local-ip>] [--position <seconds>]
+                                       [--startup-timeout <seconds>] [--timeout <seconds>]
+                                       Serve one file only while its AirPlay session is alive
   atv play-url <http(s)-url> [device] [--position <seconds>]
                                        [--startup-timeout <seconds>] [--timeout <seconds>]
                                        Own AirPlay playback until stopped; Ctrl+C cancels

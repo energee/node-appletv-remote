@@ -468,6 +468,36 @@ describe('AirPlay URL playback', () => {
     try { await expect(playback.playUrl(url)).rejects.toThrow(/HTTP|URL/); expect(fake.requests).toHaveLength(0); }
     finally { playback.close(); await fake.close(); }
   });
+  it('owns the CLI file server through range fetches and closes it on interruption', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'atv-cli-local-media-'));
+    const path = join(directory, 'a movie with spaces.mp4');
+    const fake = await receiver();
+    const playback = new Playback('127.0.0.1', fake.port, fake.credentials);
+    const controller = new AbortController();
+    let observed!: () => void;
+    const playing = new Promise<void>(resolve => { observed = resolve; });
+    try {
+      await writeFile(path, 'abcdef');
+      const pending = runMediaPlayback(mediaArguments([path, '--address', '127.0.0.1'], 'file'),
+        async () => playback, phase => { if (phase === 'playing') observed(); }, controller.signal).catch(error => error);
+      await playing;
+      const url = (fake.commands.find(command => command.type === 'insertPlayQueueItem')!.item as Record<string, unknown>)['Content-Location'] as string;
+      const response = await fetch(url, { headers: { Range: 'bytes=1-3' } });
+      expect([response.status, response.headers.get('content-range'), await response.text()]).toEqual([206, 'bytes 1-3/6', 'bcd']);
+      const unrelated = await fetch(new URL('/another-file', url));
+      expect(unrelated.status).toBe(404);
+      await unrelated.arrayBuffer();
+      controller.abort();
+      expect(await pending).toMatchObject({ code: 'cancelled', accepted: true, observedPlayback: true });
+      await expect(fetch(url)).rejects.toThrow();
+    } finally {
+      controller.abort();
+      playback.close();
+      await fake.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it('serves one opaque local file with exact GET, HEAD, and single-range semantics until explicit close', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'atv-local-media-'));
     const file = join(directory, 'media.bin');
