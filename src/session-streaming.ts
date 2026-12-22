@@ -17,13 +17,17 @@ export interface SessionStream {
   /** Idempotently cancel setup/playback and release this stream's resources. */
   stop(): Promise<void>;
 }
-export interface SessionPlayback extends SessionStream { getStatus(): Promise<AirPlayPlaybackStatus>; }
+export interface SessionPlayback extends SessionStream {
+  readonly protocol: 'airplay';
+  getStatus(): Promise<AirPlayPlaybackStatus>;
+}
 export interface SessionAudio extends SessionStream {
+  readonly protocol: 'raop';
   setVolume(volume: number): Promise<void>;
   setMetadata(metadata: RaopMetadata): Promise<void>;
 }
 interface Ownership {
-  handle: SessionStream;
+  handle: SessionPlayback | SessionAudio;
   cancel: () => void;
 }
 
@@ -38,9 +42,11 @@ export class SessionStreaming extends EventEmitter {
     if (this.closed) throw new Error('Session streaming is closed');
     if (this.owned) throw new Error('Session already owns a stream');
   }
-  private reserve(handle: SessionStream, cancel: () => void): Ownership {
+  private reserve(handle: SessionPlayback | SessionAudio, cancel: () => void): Ownership {
     const owner = { handle, cancel };
     this.owned = owner;
+    this.snapshot = new NowPlayingInfo({ hasPlayback: true }, {});
+    this.acceptedVolume = undefined;
     return owner;
   }
   private release(owner: Ownership): void {
@@ -71,7 +77,18 @@ export class SessionStreaming extends EventEmitter {
     const handle: SessionPlayback = {
       protocol: 'airplay', completion,
       stop: async () => { provider.close(); await completion; },
-      getStatus: () => provider.getStatus(),
+      getStatus: async () => {
+        const status = await provider.getStatus();
+        if (this.owned === owner) {
+          let playbackState = PlaybackState.Unknown;
+          if (status.state === 'playing') playbackState = PlaybackState.Playing;
+          else if (status.state === 'paused') playbackState = PlaybackState.Paused;
+          this.snapshot = new NowPlayingInfo({ hasPlayback: true, playbackState },
+            { duration: status.duration, elapsedTime: status.position, playbackRate: status.rate });
+          this.emit('nowPlaying', this.snapshot);
+        }
+        return status;
+      },
     };
     const owner = this.reserve(handle, () => provider.close());
     const finish = (error?: Error) => {
@@ -121,10 +138,24 @@ export class SessionStreaming extends EventEmitter {
     const handle: SessionAudio = {
       protocol: 'raop', get completion() { return running; },
       stop: async () => { controller.abort(); await running.catch(() => {}); },
-      setVolume: volume => provider.setVolume(volume),
-      setMetadata: metadata => provider.setMetadata(metadata),
+      setVolume: async volume => {
+        await provider.setVolume(volume);
+        if (this.owned !== owner) return;
+        this.acceptedVolume = volume;
+        this.emit('volume', volume);
+      },
+      setMetadata: async metadata => {
+        await provider.setMetadata(metadata);
+        if (this.owned !== owner) return;
+        tags = { ...tags, ...metadata };
+        this.snapshot = new NowPlayingInfo({ hasPlayback: true }, { ...tags, mediaType: MediaType.Audio, duration });
+        this.emit('nowPlaying', this.snapshot);
+      },
     };
     const owner = this.reserve(handle, () => controller.abort());
+    let tags = { ...options.metadata };
+    const duration = options.duration ?? (Buffer.isBuffer(source) ? source.length / (4 * 44100) : undefined);
+    this.snapshot = new NowPlayingInfo({ hasPlayback: true }, { ...tags, duration, mediaType: MediaType.Audio });
     options.signal?.addEventListener('abort', abort, { once: true });
     if (options.signal?.aborted) abort();
     const auth = this.credentials.raop;

@@ -8,7 +8,7 @@ import { NowPlayingInfo } from './now-playing-info.js';
 import type { HAPCredentials } from './auth/types.js';
 import type { DiscoveredDeviceInfo } from './discovery.js';
 import { SessionStreaming, type SessionPlaybackOptions, type SessionFilePlaybackOptions, type SessionPcmOptions, type SessionPlayback, type SessionAudio, type SessionStream } from './session-streaming.js';
-import type { RaopPcmSource } from './raop/stream.js';
+import type { RaopMetadata, RaopPcmSource } from './raop/stream.js';
 
 export type ControlProtocol = 'airplay' | 'mrp' | 'companion' | 'dmap';
 /** Pairing carriers are deliberately separate, even when two use the same HAP key shape. */
@@ -282,7 +282,7 @@ export class DeviceSession extends EventEmitter {
       if (event === 'nowPlaying' && args[0] instanceof NowPlayingInfo) provider.snapshot = args[0];
       // Coalesce setup state, then publish it only after this transport is authenticated and ready.
       if (!provider.ready) provider.pendingState[event] = args[0];
-      else if (this.authority(operation)?.protocol === protocol) this.publish(event, args[0]);
+      else if (this.authority(operation, event === 'keyboard' || event === 'textInput')?.protocol === protocol) this.publish(event, args[0]);
     });
     for (const event of ['message', 'companionEvent', 'featureAvailability']) listen(event, (...args) => {
       if (current()) this.emit(event, ...args);
@@ -298,7 +298,8 @@ export class DeviceSession extends EventEmitter {
     this.emit(event, value);
   }
 
-  private authority(operation: SessionOperation): Provider | undefined {
+  private authority(operation: SessionOperation, ignoreStreamOwnership = false): Provider | undefined {
+    if (!ignoreStreamOwnership && this.streaming.owns(operation)) return undefined;
     for (const protocol of this.candidates(operation)) {
       const provider = this.providers.get(protocol);
       // State ownership is independent of whether an action is currently enabled (e.g. a read-only volume source).
@@ -318,6 +319,8 @@ export class DeviceSession extends EventEmitter {
 
   /** Implementation support is distinct from device evidence; unknown does not mean unsupported. */
   featureAvailability(operation: SessionOperation): FeatureAvailability {
+    const owned = this.streaming.availability(operation);
+    if (owned !== undefined) return owned;
     const provider = this.select(operation, false);
     if (provider) return this.availability(provider, operation);
     const candidates = this.candidates(operation).filter(protocol => this.configured.includes(protocol));
@@ -357,6 +360,15 @@ export class DeviceSession extends EventEmitter {
   /** Select exactly once before dispatch. Any post-dispatch error is propagated without replay. */
   async execute<K extends SessionOperation>(operation: K, ...args: Parameters<OperationMethod<K>>): Promise<Awaited<ReturnType<OperationMethod<K>>>> {
     if (this.state !== 'ready') throw new Error('Session is not ready');
+    if (this.streaming.owns(operation)) {
+      const stream = this.streaming.active!;
+      let result: unknown;
+      if (operation === 'stop') result = await stream.stop();
+      else if (operation === 'getNowPlaying') result = this.streaming.nowPlaying;
+      else if (operation === 'setVolume' && stream.protocol === 'raop') result = await stream.setVolume(args[0] as number);
+      else throw new Error(`Active ${stream.protocol} stream does not support ${operation}`);
+      return result as Awaited<ReturnType<OperationMethod<K>>>;
+    }
     const provider = this.select(operation)!;
     if (!implementations[provider.protocol].includes(operation)) throw new Error(`No implementation for ${operation}`);
     if (provider.protocol === 'dmap' && DMAP_ACTION_OPERATIONS[operation] &&
@@ -377,6 +389,11 @@ export class DeviceSession extends EventEmitter {
     if (this.state !== 'ready') throw new Error('Session is not ready');
     const operation = KEY_OPERATIONS[key];
     if (!operation) throw new Error('Unsupported key');
+    if (this.streaming.owns(operation)) {
+      if (action !== undefined && action !== 'singleTap') throw new Error('Active streams do not support input action modes');
+      // None of the key-mapped operations is implemented by an owned stream (stop has no Key).
+      throw new Error(`Active ${this.streaming.active!.protocol} stream does not support ${operation}`);
+    }
     const provider = this.select(operation)!;
     if (provider.client instanceof DmapClient) {
       if (action !== undefined && action !== 'singleTap') throw new Error('DMAP does not support input action modes');
@@ -387,10 +404,15 @@ export class DeviceSession extends EventEmitter {
   }
 
   get nowPlaying(): NowPlayingInfo {
+    if (this.streaming.active) return this.streaming.nowPlaying;
     const provider = this.authority('getNowPlaying');
     return provider?.client instanceof AppleTV ? provider.client.nowPlaying : provider?.snapshot ?? new NowPlayingInfo({ hasPlayback: false }, {});
   }
-  get volume(): number | undefined { const provider = this.authority('setVolume'); return provider?.client instanceof AppleTV ? provider.client.volume : undefined; }
+  get volume(): number | undefined {
+    if (this.streaming.active) return this.streaming.volume;
+    const provider = this.authority('setVolume');
+    return provider?.client instanceof AppleTV ? provider.client.volume : undefined;
+  }
   get outputDevices() { const provider = this.authority('requestPlaybackQueue'); return provider?.client instanceof AppleTV ? provider.client.outputDevices : []; }
   get powerState(): PowerState { const provider = this.authority('fetchPowerState'); return provider?.client instanceof AppleTV ? provider.client.powerState : PowerState.Unknown; }
   get textFocusState(): KeyboardFocusState { const provider = this.authority('fetchTextFocusState'); return provider?.client instanceof AppleTV ? provider.client.textFocusState : KeyboardFocusState.Unknown; }
@@ -412,6 +434,14 @@ export class DeviceSession extends EventEmitter {
   streamPcm(source: RaopPcmSource, options: SessionPcmOptions = {}): SessionAudio {
     if (this.state !== 'ready') throw new Error('Session is not ready');
     return this.streaming.streamPcm(source, options);
+  }
+
+  /** Update sender-owned audio metadata; never changes an externally started app's metadata. */
+  async setStreamMetadata(metadata: RaopMetadata): Promise<void> {
+    if (this.state !== 'ready') throw new Error('Session is not ready');
+    const stream = this.streaming.active;
+    if (stream?.protocol !== 'raop') throw new Error('No owned RAOP stream');
+    await stream.setMetadata(metadata);
   }
 
   /** Idempotent cancellation, including in-flight setup; detach before closing to reject late callbacks. */

@@ -12,6 +12,11 @@ const state = vi.hoisted(() => ({
   companion: [] as Array<EventEmitter & { requests: Array<[string, OpackDict]>; close: () => void }>,
   failMRP: false, failCompanion: false, failAfterCompanionState: false, rejectCommand: false, rejectPower: false,
   pauseMRP: undefined as undefined | (() => Promise<void>),
+  streamCalls: [] as Array<[string, unknown]>,
+  failStreamControl: false,
+  failStreamSetup: false,
+  finishAudio: undefined as undefined | (() => void),
+  waitMetadata: undefined as undefined | Promise<void>,
 }));
 // Mock factories run before static imports initialize; dynamic imports intentionally establish this transport-module boundary.
 vi.mock('../connection.js', async () => {
@@ -55,6 +60,25 @@ vi.mock('../companion/connection.js', async () => {
   } };
 });
 
+vi.mock('../raop/stream.js', () => ({ RaopStream: class {
+  readonly profile = 'airplay2';
+  async stream(_source: unknown, options: { signal: AbortSignal }) {
+    if (state.failStreamSetup) throw new Error('Stream authentication rejected');
+    await new Promise<void>((resolve, reject) => {
+      state.finishAudio = resolve;
+      options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+    });
+  }
+  async setVolume(volume: number) {
+    state.streamCalls.push(['volume', volume]);
+    if (state.failStreamControl) throw new Error('Stream volume rejected');
+  }
+  async setMetadata(metadata: unknown) {
+    state.streamCalls.push(['metadata', metadata]);
+    if (state.waitMetadata) await state.waitMetadata;
+  }
+} }));
+
 const device: DiscoveredDeviceInfo = {
   name: 'Synthetic', address: '127.0.0.1', deviceId: 'synthetic', model: 'AppleTV6,2',
   port: 7000, mrpPort: 49152, companionPort: 49153,
@@ -66,6 +90,10 @@ beforeEach(() => {
   state.mrp.length = 0; state.companion.length = 0;
   state.failMRP = state.failCompanion = state.failAfterCompanionState = state.rejectCommand = state.rejectPower = false;
   state.pauseMRP = undefined;
+  state.streamCalls.length = 0;
+  state.failStreamControl = state.failStreamSetup = false;
+  state.finishAudio = undefined;
+  state.waitMetadata = undefined;
 });
 
 describe('operation policy', () => {
