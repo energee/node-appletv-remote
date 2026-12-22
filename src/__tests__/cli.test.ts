@@ -230,6 +230,25 @@ describe('CLI operations', () => {
     await expect(run(['text', 'get'])).rejects.toThrow(/^Command is unsupported in JSON mode$/);
     expect(console.error).not.toHaveBeenCalledWith(expect.stringContaining('private field contents'));
   });
+  it('does not print private transport errors from a chain containing only a text edit', async () => {
+    vi.spyOn(AppleTV.prototype, 'setText').mockImplementation(async function (this: AppleTV) {
+      this.emit('companionError', new Error('private edit'));
+      throw new Error('private edit');
+    });
+    await expect(run(['chain', JSON.stringify([['text', 'set', 'private edit']])])).rejects.toThrow('Chain failed at index 0');
+    expect(console.error).not.toHaveBeenCalledWith(expect.stringContaining('private edit'));
+    expect(AppleTV.prototype.close).toHaveBeenCalledOnce();
+  });
+  it('runs human chains without changing one-shot stdout conventions', async () => {
+    vi.spyOn(AppleTV.prototype, 'stop').mockResolvedValue(undefined);
+    await run(['chain', JSON.stringify([['stop'], ['stop']])]);
+    expect(vi.mocked(console.log).mock.calls.map(([line]) => JSON.parse(line as string))).toEqual([
+      { index: 0, command: 'stop', data: { acknowledged: true } },
+      { index: 1, command: 'stop', data: { acknowledged: true } },
+    ]);
+    expect(AppleTV.prototype.connect).toHaveBeenCalledOnce();
+    expect(AppleTV.prototype.close).toHaveBeenCalledOnce();
+  });
   it('prints the offline catalog from help definitions', async () => {
     await run(['commands']);
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining('atv text get [device]'));

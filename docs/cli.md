@@ -23,6 +23,7 @@ atv keyboard [deviceId]           # stream keyboard/text events
 atv --help                       # complete syntax and available keys
 atv commands                     # offline command catalog
 atv --json commands              # stable machine-readable catalog
+atv chain '[["command","home"],["delay","250"],["app","launch","com.netflix.Netflix"]]' [deviceId]
 
 # AirPlay media playback (requires atv pair; owns a separate session)
 atv play-url https://media.example/master.m3u8 "Living Room" --position 12.5
@@ -70,6 +71,47 @@ atv raop-stream 192.168.1.20 https://example.test/track.mp3
 atv raop-stream 192.168.1.20 pcm:https://example.test/track.pcm # explicit remote raw PCM
 atv raop-stream 192.168.1.20 track.flac --device "Family Room" # existing AirPlay HAP pairing
 ```
+### Ordered command chains
+
+Use one JSON argument containing ordered argv arrays, followed by one optional
+device selector. The shell only needs to quote the JSON; there is no embedded
+shell command parser or evaluation:
+
+```bash
+atv chain '[["command","home"],["delay","250"],["app","launch","com.netflix.Netflix"]]' "Living Room"
+atv --json chain '[["text","set","hello \"world\"\n秘密"],["text","get"]]' "Living Room"
+```
+
+Each array contains a command and its literal string arguments. A text value may
+be empty, contain spaces, quotes, newlines or `--json`. Put the global `--json`
+option outside the JSON and the device selector after it, never inside a step.
+Existing one-shot parsing is unchanged. Chains contain 1..64 steps and at least
+one device command; `["delay","250"]` waits integer milliseconds (0..60000 per
+step, at most 300000 total). JSON input is limited to 1 MiB.
+
+Every step is parsed and semantically validated before credential loading,
+discovery, connection, or mutation. Pairing, interactive remotes, watches, raw
+diagnostic streams, RAOP streaming, explicit legacy `dmap`, offline commands and
+nested chains are rejected. Eligible commands appear with `chain: true` in
+`atv --json commands`. One device and one `DeviceSession` serve the entire chain;
+required providers are selected up front. No discovery/setup retry or command
+replay occurs. A missing pairing for any required operation prevents all dispatch.
+
+Success returns a single JSON Lines `chain` result with ordered
+`data.results: [{"index":0,"command":"text","data":{...}}, ...]`. Human mode prints
+those result entries as readable JSON lines. Failures stop immediately; a JSON
+error contains zero-based `failedIndex`, the completed ordered `results`, and the
+usual safe error code/message. Validation failures have no completed results;
+malformed top-level JSON has no identifiable failing step. Setup failures report
+index 0. Exit status is 1 on failure, 130/143 on SIGINT/SIGTERM, and 0 on success.
+Signals or lost connections close the owned session and never run later steps.
+Results use the same bounded output limits as other JSON commands.
+
+Chains are **not transactions**: earlier effects remain after a later failure or
+interruption. A failed/unacknowledged operation may already have changed the TV;
+nothing rolls back, retries, or replays it. Acknowledgements never prove a visible
+effect. Text results are sensitive, including completed results in an error.
+
 ### Offline command discovery
 
 `atv commands` prints readable syntax from the same definitions used by help and
@@ -365,6 +407,7 @@ Action rows include every supported alias/subcommand; request rejection produces
 |---|---|
 | `help`, `--help`, `-h` | `{"schemaVersion":1}` |
 | `commands` | `{"schemaVersion":1,"globalOptions":[...],"commands":[...],"keys":[...]}` |
+| `chain` | `{"results":[{"index":0,"command":"stop","data":{"acknowledged":true}}]}` |
 | `scan` | `{"devices":[{"id":"tv","name":"TV","address":"192.0.2.1","port":7000,"model":"AppleTV14,1","psi":null}]}` |
 | `state` | `{"hasPlayback":true,"playerIdentifier":null,"title":"Song","artist":null,"album":null,"genre":null,"duration":null,"elapsedTime":0,"playbackRate":0,"playbackState":"paused","appDisplayName":null,"appBundleIdentifier":null}` |
 | Additional `state` / normalized `playback` metadata | `{"mediaType":"video","mediaSubType":null,"seriesName":"Series","seasonNumber":0,"episodeNumber":0,"contentIdentifier":null,"uniqueIdentifier":"123","iTunesStoreIdentifier":"9223372036854775807","iTunesStoreSubscriptionIdentifier":null,"iTunesStoreArtistIdentifier":null,"iTunesStoreAlbumIdentifier":null,"shuffleState":"off","repeatState":"all"}` |
