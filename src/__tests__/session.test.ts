@@ -232,6 +232,23 @@ describe('enumerable runtime features', () => {
 });
 
 describe('setup, loss and teardown', () => {
+  it('allows feature observers to close again during teardown without duplicating lifecycle events', async () => {
+    const session = new DeviceSession(device, { credentials: { airplay: keys } });
+    await session.connect();
+    const closed = vi.fn();
+    session.on('close', closed);
+    let nestedClose: Promise<void> | undefined;
+    session.on('featureAvailability', () => {
+      expect(session.featureSnapshot().play.availability).toBe('unavailable');
+      nestedClose = session.close();
+    });
+    const closing = session.close();
+    expect(nestedClose).toBe(closing);
+    await closing;
+    expect(closed).toHaveBeenCalledOnce();
+    expect(state.mrp[0].close).toHaveBeenCalledOnce();
+  });
+
   it('required partial failure closes all opened providers exactly once', async () => {
     state.failCompanion = true;
     const session = new DeviceSession(device, { credentials: { airplay: keys, companion: keys } });

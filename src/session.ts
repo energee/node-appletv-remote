@@ -386,7 +386,6 @@ export class DeviceSession extends EventEmitter {
     const providers = [...this.providers.values()];
     this.providers.clear();
     for (const provider of providers) provider.detach();
-    this.emit('featureAvailability');
     this.closePromise = (async () => {
       await Promise.all(providers.map(async provider => {
         const wasReady = provider.ready;
@@ -396,6 +395,7 @@ export class DeviceSession extends EventEmitter {
       }));
       this.emit('close');
     })();
+    this.emit('featureAvailability');
     return this.closePromise;
   }
 }
