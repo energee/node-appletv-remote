@@ -4,6 +4,7 @@ import { createServer, type Socket } from 'node:net';
 import { createSocket } from 'node:dgram';
 import { generateKeyPairSync, diffieHellman, createPublicKey, sign, verify, type KeyObject } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import bplistCreator from 'bplist-creator';
@@ -486,6 +487,49 @@ describe('AirPlay URL playback', () => {
       await expect(fetch(url)).rejects.toThrow();
     } finally {
       playback.close(); await fake.close(); await rm(directory, { recursive: true, force: true });
+    }
+  });
+  it('waits for the owned file listener and snapshot cleanup before stop completes', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'atv-owned-file-'));
+    const file = join(directory, 'media');
+    const fake = await receiver();
+    const device = {
+      name: 'Synthetic', address: '127.0.0.1', port: fake.port, model: 'AppleTV6,2', deviceId: 'test',
+      airplayTxt: { osvers: '26.6', features: '0x1,0x30042' },
+    };
+    const session = new api.DeviceSession(device, { credentials: { airplay: fake.credentials }, transports: {} });
+    let removing!: () => void;
+    const cleanupStarted = new Promise<void>(resolve => { removing = resolve; });
+    let release!: () => void;
+    const cleanupAllowed = new Promise<void>(resolve => { release = resolve; });
+    const remove = fs.rm;
+    const cleanup = vi.spyOn(fs, 'rm').mockImplementation(async (...args) => {
+      if (String(args[0]).includes('node-atv-media-')) {
+        removing();
+        await cleanupAllowed;
+      }
+      return remove(...args);
+    });
+    try {
+      await writeFile(file, 'abcdef');
+      await session.connect();
+      const playback = await session.playFile(file, 0, { address: '127.0.0.1' });
+      const url = String((fake.commands[0].item as Record<string, unknown>)['Content-Location']);
+      let stopped = false;
+      const stopping = playback.stop().then(() => { stopped = true; });
+      await cleanupStarted;
+      expect(stopped).toBe(false);
+      expect(session.activeStream).toBe(playback);
+      await expect(fetch(url)).rejects.toThrow();
+      release();
+      await stopping;
+      expect(session.activeStream).toBeUndefined();
+    } finally {
+      release();
+      await session.close();
+      cleanup.mockRestore();
+      await fake.close();
+      await rm(directory, { recursive: true, force: true });
     }
   });
   it('rejects unsafe local inputs and cleans the listener on playback failure, file mutation, and receiver completion', async () => {

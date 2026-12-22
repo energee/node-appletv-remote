@@ -7,6 +7,8 @@ import { Credentials } from './credentials.js';
 import { NowPlayingInfo } from './now-playing-info.js';
 import type { HAPCredentials } from './auth/types.js';
 import type { DiscoveredDeviceInfo } from './discovery.js';
+import { SessionStreaming, type SessionPlaybackOptions, type SessionFilePlaybackOptions, type SessionPcmOptions, type SessionPlayback, type SessionAudio, type SessionStream } from './session-streaming.js';
+import type { RaopPcmSource } from './raop/stream.js';
 
 export type ControlProtocol = 'airplay' | 'mrp' | 'companion' | 'dmap';
 /** Pairing carriers are deliberately separate, even when two use the same HAP key shape. */
@@ -15,6 +17,8 @@ export interface SessionCredentials {
   mrp?: HAPCredentials;
   companion?: HAPCredentials;
   dmap?: string;
+  /** RAOP-specific authentication; modern RAOP otherwise reuses this receiver's AirPlay HAP pairing. */
+  raop?: { hap?: HAPCredentials; legacySeed?: Buffer; password?: string };
 }
 
 const MRP_OPERATIONS = [
@@ -137,11 +141,13 @@ export class DeviceSession extends EventEmitter {
   private readonly protocolOptions: Partial<Record<'airplay' | 'mrp', { settleMs?: number }>>;
   private closePromise?: Promise<void>;
   private lastPrimitiveState: Record<string, unknown> = {};
+  private readonly streaming: SessionStreaming;
 
   constructor(readonly device: DiscoveredDeviceInfo, options: SessionOptions) {
     super();
     this.credentials = { ...options.credentials };
     this.controller = controllerInfo(options.controller);
+    this.streaming = new SessionStreaming(device, this.credentials, this.controller);
     this.preferences = { ...options.preferences };
     this.requirements = options.transports ?? {};
     this.settleMs = options.settleMs;
@@ -151,7 +157,7 @@ export class DeviceSession extends EventEmitter {
     const protocols: ControlProtocol[] = ['airplay', 'mrp', 'companion', 'dmap'];
     this.configured = protocols.filter(protocol => explicit ? Object.hasOwn(options.transports!, protocol) :
       this.credentials[protocol] !== undefined && isSessionEndpointEligible(this.device, protocol));
-    if (!this.configured.length) throw new Error('No usable configured control transport');
+    if (!this.configured.length && !(device.port && this.credentials.airplay) && !device.raopPort) throw new Error('No usable configured control transport or streaming endpoint');
     for (const protocol of this.configured) {
       if (this.credentials[protocol] === undefined) throw new Error(`Missing ${protocol} credentials`);
       if (!isSessionEndpointEligible(this.device, protocol)) throw new Error(`No eligible ${protocol} endpoint`);
@@ -226,7 +232,7 @@ export class DeviceSession extends EventEmitter {
           this.emit('transportError', { protocol, error });
         }
       }
-      if (!Array.from(this.providers.values()).some(provider => provider.ready)) throw new Error('No control transport became ready');
+      if (this.configured.length && !Array.from(this.providers.values()).some(provider => provider.ready)) throw new Error('No control transport became ready');
       this.state = 'ready';
       this.emit('ready');
     } catch (error) {
@@ -389,6 +395,25 @@ export class DeviceSession extends EventEmitter {
   get powerState(): PowerState { const provider = this.authority('fetchPowerState'); return provider?.client instanceof AppleTV ? provider.client.powerState : PowerState.Unknown; }
   get textFocusState(): KeyboardFocusState { const provider = this.authority('fetchTextFocusState'); return provider?.client instanceof AppleTV ? provider.client.textFocusState : KeyboardFocusState.Unknown; }
 
+  /** Session-owned stream, including in-flight setup. Only one stream may be owned at a time. */
+  get activeStream(): SessionStream | undefined { return this.streaming.active; }
+
+  /** Resolves on receiver acceptance (or opt-in startup confirmation), not playback completion. */
+  async playUrl(url: string, position = 0, options: SessionPlaybackOptions = {}): Promise<SessionPlayback> {
+    if (this.state !== 'ready') throw new Error('Session is not ready');
+    return this.streaming.playUrl(url, position, options);
+  }
+  /** Own the temporary HTTP listener until stopped, failed, aborted or receiver-confirmed completion. */
+  async playFile(path: string, position = 0, options: SessionFilePlaybackOptions = {}): Promise<SessionPlayback> {
+    if (this.state !== 'ready') throw new Error('Session is not ready');
+    return this.streaming.playFile(path, position, options);
+  }
+  /** Starts a finite PCM source; completion includes the sender's drain and bounded teardown. */
+  streamPcm(source: RaopPcmSource, options: SessionPcmOptions = {}): SessionAudio {
+    if (this.state !== 'ready') throw new Error('Session is not ready');
+    return this.streaming.streamPcm(source, options);
+  }
+
   /** Idempotent cancellation, including in-flight setup; detach before closing to reject late callbacks. */
   close(): Promise<void> {
     if (this.closePromise) return this.closePromise;
@@ -398,12 +423,12 @@ export class DeviceSession extends EventEmitter {
     this.providers.clear();
     for (const provider of providers) provider.detach();
     this.closePromise = (async () => {
-      await Promise.all(providers.map(async provider => {
+      await Promise.all([this.streaming.close(), ...providers.map(async provider => {
         const wasReady = provider.ready;
         provider.ready = false;
         if (!provider.closed) { provider.closed = true; await provider.client.close(); }
         if (wasReady) this.emit('connection', { protocol: provider.protocol, state: 'closed' } satisfies SessionConnectionEvent);
-      }));
+      })]);
       this.emit('close');
     })();
     this.emit('featureAvailability');

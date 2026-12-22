@@ -1,5 +1,6 @@
 /** Authenticated AirPlay 2 URL playback over the tvOS 18+ remote-control queue. */
 import { createSocket, type Socket as DatagramSocket } from 'node:dgram';
+import { EventEmitter, once } from 'node:events';
 import { randomUUID, randomBytes } from 'node:crypto';
 import { constants, createReadStream, createWriteStream, promises as fs, type ReadStream, type Stats } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
@@ -70,18 +71,23 @@ function parseRange(value: string | undefined, size: number): ByteRange | undefi
   return { start, end: Math.min(requestedEnd, size - 1) };
 }
 
-async function routedAddress(host: string, port: number): Promise<string> {
-  const remote = await lookup(host);
-  const socket = createSocket(remote.family === 6 ? 'udp6' : 'udp4');
+async function routedAddress(host: string, port: number, signal: AbortSignal): Promise<string> {
+  signal.throwIfAborted();
+  let rejectAbort!: (reason: unknown) => void;
+  const aborted = new Promise<never>((_resolve, reject) => { rejectAbort = reject; });
+  const abort = () => rejectAbort(signal.reason);
+  signal.addEventListener('abort', abort, { once: true });
   try {
-    await new Promise<void>((resolve, reject) => {
-      socket.once('error', reject);
-      socket.connect(port, remote.address, () => { socket.removeListener('error', reject); resolve(); });
-    });
-    return socket.address().address;
-  } finally {
-    socket.close();
-  }
+    const remote = await Promise.race([lookup(host), aborted]);
+    signal.throwIfAborted();
+    const socket = createSocket(remote.family === 6 ? 'udp6' : 'udp4');
+    try {
+      const connected = once(socket, 'connect', { signal });
+      socket.connect(port, remote.address);
+      await connected;
+      return socket.address().address;
+    } finally { socket.close(); }
+  } finally { signal.removeEventListener('abort', abort); }
 }
 
 class LocalFileServer {
@@ -89,6 +95,7 @@ class LocalFileServer {
   private readonly streams = new Set<ReadStream>();
   private listening = false;
   private closed = false;
+  private cleanup?: Promise<void>;
 
   private constructor(
     private readonly snapshot: string,
@@ -149,13 +156,16 @@ class LocalFileServer {
     return `http://${hostForURL(address.address)}:${address.port}/${this.token}`;
   }
 
-  close(): void {
-    if (this.closed) return;
+  close(): Promise<void> {
+    if (this.cleanup) return this.cleanup;
     this.closed = true;
     for (const stream of this.streams) stream.destroy();
     this.streams.clear();
-    this.server.close(() => { void fs.rm(this.directory, { recursive: true, force: true }); });
+    this.cleanup = new Promise<void>(resolve => this.server.close(() => resolve()))
+      .then(() => fs.rm(this.directory, { recursive: true, force: true }));
+    void this.cleanup.catch(() => {});
     this.server.closeAllConnections();
+    return this.cleanup;
   }
 
   private async respond(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -206,7 +216,7 @@ function mediaTime(seconds: number): MediaTime {
 }
 
 /** One URL playback session. Keep it open while playing; close stops playback and frees all resources. */
-export class AirPlayPlaybackSession {
+export class AirPlayPlaybackSession extends EventEmitter<{ close: [error?: Error]; end: [] }> {
   private socket?: Socket;
   private events?: Socket;
   private timing?: DatagramSocket;
@@ -239,11 +249,13 @@ export class AirPlayPlaybackSession {
   private readonly rtspId = Math.floor(Math.random() * 0xffffffff);
   private failure?: Error;
   private localFile?: LocalFileServer;
+  private cleanup: Promise<void> = Promise.resolve();
 
 
   private readonly controller: ControllerInfo;
 
   constructor(private host: string, private port: number, private credentials: HAPCredentials, controller?: ControllerInfo) {
+    super();
     this.controller = controllerInfo(controller);
   }
 
@@ -256,7 +268,7 @@ export class AirPlayPlaybackSession {
     if (this.started || this.closed) throw new Error('Playback session already started or closed');
     this.started = true;
     try {
-      const address = options.address ?? await routedAddress(this.host, this.port);
+      const address = options.address ?? await routedAddress(this.host, this.port, this.cancellation.signal);
       if (address.includes('%') || !isIP(address) || address === '0.0.0.0' || (isIP(address) === 6 && /^[.:0]+$/.test(address))) throw new Error('Local media address must be a concrete unscoped IP address');
       const localFile = await LocalFileServer.open(path, address, error => this.fail(error), this.cancellation.signal);
       this.localFile = localFile;
@@ -264,7 +276,7 @@ export class AirPlayPlaybackSession {
       await this.playUrl(localFile.url, position, options);
     } catch (error) {
       if (!this.closed) this.started = false;
-      this.localFile?.close(); this.localFile = undefined;
+      await (this.localFile?.close() ?? this.cleanup); this.localFile = undefined;
       throw error;
     }
   }
@@ -421,7 +433,7 @@ export class AirPlayPlaybackSession {
       const received = info.playbackState ?? 'loading';
       if (typeof received !== 'string' || !['loading', 'playing', 'paused', 'stopped'].includes(received)) throw new Error('Invalid playback state');
       const state = received === 'playing' || received === 'paused' ? received : 'idle';
-      if (received === 'stopped') this.localFile?.close();
+      if (received === 'stopped') { this.localFile?.close(); queueMicrotask(() => this.emit('end')); }
       if (info.rate !== undefined && (typeof info.rate !== 'number' || !Number.isFinite(info.rate))) throw new Error('Invalid playback rate');
       return { state, duration: cmTime(info.duration), position: cmTime(info.position), rate: info.rate as number | undefined };
     } catch (error) { this.fail(error as Error); throw error; }
@@ -441,7 +453,7 @@ export class AirPlayPlaybackSession {
     }
     else if (event.type === 'playbackState' && typeof event.name === 'string') {
       this.pushedState = event.name;
-      if (event.name === 'stopped') this.localFile?.close();
+      if (event.name === 'stopped') { this.localFile?.close(); queueMicrotask(() => this.emit('end')); }
       if (event.name === 'playing' || event.name === 'paused') {
         this.playbackStarted = true;
         this.startupWaiter?.resolve();
@@ -458,7 +470,8 @@ export class AirPlayPlaybackSession {
   }
 
   /** Stop by closing the dedicated connection; idempotent. */
-  close(): void {
+  close(): Promise<void> {
+    if (this.closed) return this.cleanup;
     this.closed = true;
     if (this.heartbeat) clearInterval(this.heartbeat);
     this.heartbeat = undefined;
@@ -469,11 +482,13 @@ export class AirPlayPlaybackSession {
     this.startupWaiter?.reject(reason);
     for (const waiter of this.infoWaiters.values()) waiter.reject(reason);
     this.infoWaiters.clear();
-    this.localFile?.close(); this.localFile = undefined;
+    this.cleanup = this.localFile?.close() ?? this.cleanup; this.localFile = undefined;
     this.socket?.destroy(); this.events?.destroy();
     this.socket = undefined; this.events = undefined;
     this.cancelTimingBind?.(); this.cancelTimingBind = undefined;
     this.timing?.close(); this.timing = undefined;
+    this.emit('close', this.failure);
+    return this.cleanup;
   }
 
   private fail(error: Error): void { this.failure ??= error; this.close(); }
