@@ -182,7 +182,7 @@ export async function setupDevice(options: SetupOptions): Promise<SetupResult> {
     const progress = (phase: SetupPhase) => options.onProgress?.(step, phase);
     try {
       if (cancelled || signal?.aborted) { cancelled = true; result.status = 'cancelled'; }
-      else if (step.policy.enabled === false || ['disabled', 'unsupported'].includes(step.policy.pairing)) result.reason = 'advertised-unavailable';
+      else if (step.policy.enabled === false) result.reason = 'advertised-unavailable';
       else if (step.configured && step.protocol === 'raop' && !options.driver) result.reason = 'configured-verification-unsupported';
       else if (step.configured) {
         driver = options.driver?.(step) ?? defaultDriver(step, options);
@@ -190,7 +190,8 @@ export async function setupDevice(options: SetupOptions): Promise<SetupResult> {
         const credential = storedCredential(store!, key, step.protocol);
         if (driver.verify) { await cancellable(() => driver!.verify!(credential), signal); result.status = 'verified'; }
         else result.reason = 'configured-verification-unsupported';
-      } else {
+      } else if (['disabled', 'unsupported'].includes(step.policy.pairing)) result.reason = 'advertised-unavailable';
+      else {
         const decision = await cancellable(() => options.decide(step), signal);
         if (decision === 'cancel') { cancelled = true; result.status = 'cancelled'; }
         else if (decision === 'skip') result.reason = 'operator';

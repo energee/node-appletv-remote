@@ -47,6 +47,33 @@ it('verifies existing credentials without prompting or replacing them and resume
   expect(airplay.begin).not.toHaveBeenCalled(); expect(airplay.verify).toHaveBeenCalledWith(credentials);
   expect(store.records()).toHaveLength(1); expect(store.hap('saved-id', 'companion')).toEqual(credentials);
 });
+it.each(['disabled', 'unsupported'] as const)('verifies saved credentials when new pairing is %s', async pairing => {
+  const store = new MemoryStorage(); await store.load();
+  store.setHap('id', 'airplay', credentials);
+  const transport = driver();
+  const decide = vi.fn();
+  const result = await setupDevice(options({
+    device: { ...device, services: { airplay: { protocol: 'airplay', pairing, password: 'unknown', enabled: 'unknown' } } },
+    store, protocols: ['airplay'], driver: () => transport, decide,
+  }));
+  expect(result.services).toEqual([{ protocol: 'airplay', status: 'verified', persisted: false }]);
+  expect(transport.verify).toHaveBeenCalledWith(credentials);
+  expect(transport.begin).not.toHaveBeenCalled();
+  expect(decide).not.toHaveBeenCalled();
+  expect(store.hap('id', 'airplay')).toEqual(credentials);
+  expect(transport.close).toHaveBeenCalledOnce();
+});
+it('does not verify saved credentials on an explicitly disabled service', async () => {
+  const store = new MemoryStorage(); await store.load();
+  store.setHap('id', 'mrp', credentials);
+  const factory = vi.fn(() => driver());
+  const result = await setupDevice(options({
+    device: { ...device, mrpPort: 49153, mrpEnabled: false },
+    store, protocols: ['mrp'], driver: factory,
+  }));
+  expect(result.services).toEqual([{ protocol: 'mrp', status: 'skipped', persisted: false, reason: 'advertised-unavailable' }]);
+  expect(factory).not.toHaveBeenCalled();
+});
 it('never erases an existing credential after rejected verification', async () => {
   const store = new MemoryStorage(); await store.load(); store.setHap('id', 'airplay', credentials); await store.save();
   const transport = driver(); transport.verify.mockRejectedValue(new Error('Rejected'));
