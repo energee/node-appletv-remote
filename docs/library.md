@@ -55,6 +55,31 @@ you only have discovery data. Use `fetchPowerState()` on an authenticated
 connection for the receiver's reported state; `Off` does not identify who
 answered the DNS query.
 
+**Paired comparison ([#87](https://github.com/energee/node-appletv-remote/issues/87)).**
+On AppleTV6,2 and AppleTV5,3, tvOS 26.6.1 (23L781), we ran a fresh
+`scan({ hosts: [address], timeout: 3000 })` before wake, after wake and
+after suspend. Each scan was followed by `fetchPowerState()` on a fresh
+Companion connection. Compare records privately by the known device ID:
+
+| Receiver-reported state after scan | Matches per TV | Model and AirPlay, Companion, RAOP ports versus baseline |
+| --- | --- | --- |
+| Off before wake | 1 | Same |
+| On after wake | 1 | Same |
+| Off after suspend | 1 | Same |
+
+This rules out using those result fields to distinguish even these **reported
+power states** in this sample. A targeted scan also browses multicast, and the
+subsequent connection may wake a service. Neither attributes the reply. No
+`_sleep-proxy._udp` registration exchange was captured. These are not labeled
+deep-sleep or absent-host samples.
+
+For a proxy test, independently label the host state and record registration
+and acknowledgement before sleep. Compare direct, delegated, waking and
+physically disconnected controls on the same link. Keep the owner, responder,
+interface and link-layer source private; report whether they match, along with
+relative query, answer and wake times. Without those controls, even an unchanged
+answer after disconnect might be a cached record.
+
 ### Targeted discovery interoperability
 
 Same-link DNS datagrams were captured privately from the owned Node UDP sockets;
