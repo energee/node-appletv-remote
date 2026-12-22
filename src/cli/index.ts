@@ -26,6 +26,8 @@ import { openRaopInput, type RaopInput } from '../raop/input.js';
 import { featureRows } from './features.js';
 import { runWizard, terminalWizardIO } from './wizard.js';
 import { artworkArguments, type ArtworkArguments } from './artwork-options.js';
+import { AirPlayPlaybackSession } from '../airplay-playback.js';
+import { mediaArguments, runMediaPlayback, MediaPlaybackError } from './airplay-media.js';
 import { Bonjour, type Service } from 'bonjour-service';
 import { readFileSync, writeFileSync, existsSync, realpathSync } from 'node:fs';
 import { isIPv4 } from 'node:net';
@@ -1348,6 +1350,34 @@ export async function main(argv: string[], jsonInternal = false, context?: JsonO
     }
     case 'settings': return cmdSettings(args, jsonInternal);
     case 'unpair': return cmdUnpair(args, jsonInternal);
+    case 'play-url': {
+      const playback = mediaArguments(args);
+      let selectedId: string | undefined;
+      const result = await runMediaPlayback(playback, async signal => {
+        const record = await loadRecord(playback.device, 'airplay');
+        selectedId = record.key;
+        context?.select(record.key);
+        signal.throwIfAborted();
+        const store = await storage();
+        const configured = store.resolveConnection(record.key, 'airplay');
+        let { address, port } = configured.endpoint;
+        if (!address || !port) {
+          const discovered = await findDevice(record, device => device.port > 0, signal);
+          address = record.settings?.airplay?.endpoint?.address ?? discovered.address;
+          port = record.settings?.airplay?.endpoint?.port ?? discovered.port;
+        }
+        signal.throwIfAborted();
+        const session = new AirPlayPlaybackSession(address, port, configured.credentials!);
+        context?.registerPlayback?.(session);
+        return session;
+      }, phase => {
+        if (jsonInternal) context?.event?.({ phase, accepted: true, observedPlayback: phase === 'playing' });
+        else console.log(phase === 'accepted' ? 'AirPlay request accepted; playback not yet confirmed.' : 'Receiver playback observed.');
+      }, context?.signal);
+      if (jsonInternal) return { data: { ...result }, deviceId: selectedId };
+      console.log('Receiver stopped; playback session closed.');
+      return;
+    }
     case 'command': case 'cmd': {
       const { action, rest } = splitAction(args, 1);
       argumentsFor(rest, 1, 'command <key> [action] [device]');

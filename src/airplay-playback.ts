@@ -433,7 +433,11 @@ export class AirPlayPlaybackSession extends EventEmitter<{ close: [error?: Error
       const received = info.playbackState ?? 'loading';
       if (typeof received !== 'string' || !['loading', 'playing', 'paused', 'stopped'].includes(received)) throw new Error('Invalid playback state');
       const state = received === 'playing' || received === 'paused' ? received : 'idle';
-      if (received === 'stopped') { this.localFile?.close(); queueMicrotask(() => this.emit('end')); }
+      if (received === 'stopped') {
+        this.pushedState = 'stopped';
+        this.localFile?.close();
+        queueMicrotask(() => this.emit('end'));
+      }
       if (info.rate !== undefined && (typeof info.rate !== 'number' || !Number.isFinite(info.rate))) throw new Error('Invalid playback rate');
       return { state, duration: cmTime(info.duration), position: cmTime(info.position), rate: info.rate as number | undefined };
     } catch (error) { this.fail(error as Error); throw error; }
