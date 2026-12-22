@@ -255,6 +255,7 @@ export class AirPlayPlaybackSession extends EventEmitter<{ close: [error?: Error
   private readonly controller: ControllerInfo;
 
   constructor(private host: string, private port: number, private credentials: HAPCredentials, controller?: ControllerInfo) {
+    super();
     this.controller = controllerInfo(controller);
   }
 
