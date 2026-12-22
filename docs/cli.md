@@ -174,6 +174,21 @@ Partial/failed setup exits 1, interruption exits 130, and successful completion 
 headless applications should use the library `setupDevice` API. The manual
 alternatives remain `atv pair`, `atv companion-pair` and
 `atv dmap-pair <local-ipv4>`.
+
+### Control Center (experimental)
+
+`atv control-center [deviceId]` sends the existing Companion `pageDown()` action
+(the same action as `atv command page_down`). It requires Companion pairing and
+never falls back to Home, Menu, or another unrelated button. The raw `page_down`
+command remains available, including its action modes.
+
+This semantic name follows pyatv's mapping, but **visible behavior has not been
+verified on hardware for this shortcut**. No tvOS/model evidence is available
+for opening Control Center from Home or within an app; context-dependent behavior
+is unknown. A successful JSON result is `{"acknowledged":true}`: the receiver
+acknowledged the request, not proof that Control Center opened. Do not rely on
+visible success without checking those contexts on your own tvOS/model.
+
 ### Reading focused text
 
 `atv text get "Living Room"` refreshes the Companion text session and prints only the

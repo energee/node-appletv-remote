@@ -89,6 +89,7 @@ export const COMMAND_DEFINITIONS: readonly CommandDefinition[] = [
   group('app', 'Manage Companion apps', [command('list', 'List apps', [device], 'appList'), command('launch', 'Launch bundle ID or URL', [required('bundle-id-or-url'), device], 'launchApp')]),
   group('account', 'Manage Companion accounts', [command('list', 'List accounts', [device], 'accountList'), command('switch', 'Switch account', [required('account-id'), device], 'switchAccount')]),
   command('power', 'Read on, off, or unknown', [device], 'fetchPowerState'),
+  command('control-center', 'Experimental Companion PageDown shortcut; visible success unverified', [device], 'pageDown'),
   click,
   command('swipe', 'Companion swipe: integer coordinates 0..1000, duration 1..60000 ms', ['x1', 'y1', 'x2', 'y2', 'ms'].map(name => required(name)).concat(device), 'swipe'),
   group('output', 'Manage selected AirPlay output psi UUIDs', [
