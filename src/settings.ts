@@ -36,7 +36,9 @@ export function selectStoredDevice(store: DeviceStorage, selector: string): Devi
   if (!selector?.trim()) throw new Error('Device selector must be nonblank');
   const lower = selector.toLowerCase();
   const records = store.records();
-  const exact = records.filter(record => [record.key, ...record.aliases, record.hints?.name].some(value => value?.toLowerCase() === lower));
+  const identity = records.find(record => [record.key, ...record.aliases].some(value => value.toLowerCase() === lower));
+  if (identity) return identity;
+  const exact = records.filter(record => record.hints?.name?.toLowerCase() === lower);
   const matches = exact.length ? exact : records.filter(record => [record.key, ...record.aliases].some(value => value.toLowerCase().includes(lower)));
   if (matches.length > 1) throw new Error('Device selector is ambiguous; use an explicit record key');
   if (!matches.length) throw new Error('No configured device matches the selector');

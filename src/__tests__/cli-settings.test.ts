@@ -78,6 +78,12 @@ describe('settings CLI', () => {
     expect(JSON.parse(lines.join('')).type).toBe('error');
     expect(lines.join('')).not.toContain('SECRET');
   });
+  it.each(['living-room', 'aa:bb'])('prefers explicit identity %s over another device name', async selector => {
+    io.document.devices[1].hints = { name: selector };
+    await main(['settings', 'set', selector, 'airplay.settleMs', '0']);
+    expect(io.document.devices[0].settings?.airplay?.settleMs).toBe(0);
+    expect(io.document.devices[1].settings?.airplay?.settleMs).toBe(30);
+  });
   it('rejects ambiguous or missing selectors without writing', async () => {
     await expect(main(['settings', 'list', 'living'])).rejects.toThrow('ambiguous');
     await expect(main(['settings', 'list', 'missing'])).rejects.toThrow('No configured device');
