@@ -45,9 +45,9 @@ it('keeps an unknown raw model without making up OS details', () => {
   expect(data.information).toMatchObject({ rawModel: 'VendorReceiver', friendlyModel: null, osFamily: null });
 });
 it('consumes optional service-policy evidence and preserves known negatives', () => {
-  const device = { ...tv, mrpPort: 49152, mrpEnabled: false, services: {
-    companion: { enabled: true, pairing: 'not-needed' as const, password: 'not-required' as const },
-    mrp: { enabled: false, pairing: 'disabled' as const, password: 'unknown' as const },
+  const device: DiscoveredDeviceInfo = { ...tv, mrpPort: 49152, mrpEnabled: false, services: {
+    companion: { protocol: 'companion', enabled: true, pairing: 'not-needed', password: 'not-required' },
+    mrp: { protocol: 'mrp', enabled: false, pairing: 'disabled', password: 'unknown' },
   }, raopTxt: { password: 'PRIVATE' } };
   const data = deviceInfoData(device);
   expect(data.services).toEqual(expect.arrayContaining([
