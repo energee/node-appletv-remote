@@ -274,6 +274,106 @@ describe('enumerable runtime features', () => {
   });
 });
 
+describe('owned stream routing on mixed control sessions', () => {
+  const streamingDevice = { ...device, raopAddress: '127.0.0.2', raopPort: 5000, raopTxt: {} };
+  it('owns stop, absolute volume and metadata without claiming pause or falling back', async () => {
+    const session = new DeviceSession(streamingDevice, { credentials, preferences: { setVolume: 'companion', getState: 'mrp' } });
+    await session.connect();
+    const ownership: unknown[] = [];
+    session.on('streamOwnership', value => ownership.push(value));
+    const publications: string[] = [];
+    session.on('nowPlaying', value => publications.push(value.title));
+    const audio = session.streamPcm(Buffer.alloc(4 * 44100), { metadata: { title: 'Sender' } });
+    expect(session.nowPlaying.title).toBe('Sender');
+    expect(session.nowPlaying.duration).toBe(1);
+    expect(session.nowPlaying.hasElapsedTime).toBe(false);
+    expect(session.featureAvailability('stop')).toBe('supported');
+    expect(session.featureAvailability('pause')).toBe('unsupported');
+    expect(session.featureAvailability('setVolume')).toBe('unknown');
+    const controlBytes = state.mrp[0].bytes.length;
+    const companionRequests = state.companion[0].requests.length;
+    state.mrp[0].emit('mrp-message', { type: MessageType.SetState, '.setStateMessage': { nowPlayingInfo: { title: 'External' } } });
+    expect(publications).toEqual(['Sender']);
+    await session.execute('setVolume', 35);
+    expect(session.volume).toBe(35);
+    await session.setStreamMetadata({ title: 'Updated' });
+    expect((await session.execute('getNowPlaying')).title).toBe('Updated');
+    state.failStreamControl = true;
+    await expect(session.execute('setVolume', 40)).rejects.toThrow('Stream volume rejected');
+    await expect(session.execute('pause')).rejects.toThrow('does not support');
+    await expect(session.sendKeyCommand(Key.Play)).rejects.toThrow('does not support');
+    for (const operation of ['addOutputDevices', 'removeOutputDevices', 'setOutputDevices'] as const) {
+      expect(session.featureAvailability(operation)).toBe('unsupported');
+      await expect(session.execute(operation, ['unrelated-output'])).rejects.toThrow('does not support');
+    }
+    const keyboard = vi.fn();
+    const textInput = vi.fn();
+    session.on('keyboard', keyboard);
+    session.on('textInput', textInput);
+    state.mrp[0].emit('mrp-message', { type: MessageType.Keyboard, '.keyboardMessage': { state: 0 } });
+    state.mrp[0].emit('mrp-message', { type: MessageType.TextInput, '.textInputMessage': { text: 'ignored' } });
+    expect(keyboard).not.toHaveBeenCalled();
+    expect(textInput).not.toHaveBeenCalled();
+    state.mrp[1].emit('mrp-message', { type: MessageType.Keyboard, '.keyboardMessage': { state: 1, attributes: { title: 'Search' } } });
+    state.mrp[1].emit('mrp-message', { type: MessageType.TextInput, '.textInputMessage': { text: 'query' } });
+    expect(keyboard).toHaveBeenCalledWith(expect.objectContaining({ focused: true, title: 'Search' }));
+    expect(textInput).toHaveBeenCalledWith(expect.objectContaining({ text: 'query' }));
+    expect(state.mrp[0].bytes).toHaveLength(controlBytes);
+    expect(state.companion[0].requests).toHaveLength(companionRequests);
+    await session.execute('stop');
+    await expect(audio.completion).rejects.toThrow();
+    expect(session.activeStream).toBeUndefined();
+    expect(session.nowPlaying.title).toBe('External');
+    expect(ownership).toEqual([audio, undefined]);
+    await session.execute('play');
+    expect(state.mrp[0].bytes).toHaveLength(controlBytes + 1);
+    await session.close();
+  });
+
+  it('does not publish late metadata from an owner replaced after completion', async () => {
+    const session = new DeviceSession(streamingDevice, { credentials });
+    await session.connect();
+    const first = session.streamPcm(Buffer.alloc(4), { metadata: { title: 'First' } });
+    let finishMetadata!: () => void;
+    state.waitMetadata = new Promise<void>(resolve => { finishMetadata = resolve; });
+    const updating = session.setStreamMetadata({ title: 'Old result' });
+    state.finishAudio!();
+    await first.completion;
+    const second = session.streamPcm(Buffer.alloc(4), { metadata: { title: 'Second' } });
+    finishMetadata();
+    await updating;
+    expect(session.nowPlaying.title).toBe('Second');
+    expect(session.activeStream).toBe(second);
+    await session.close();
+  });
+
+  it('restores normal routing on natural completion, setup rejection, abort and close', async () => {
+    const session = new DeviceSession(streamingDevice, { credentials });
+    await session.connect();
+    const changes: unknown[] = [];
+    session.on('featureAvailability', event => { if (event) changes.push(event.stream); });
+    const audio = session.streamPcm(Buffer.alloc(4));
+    expect(() => session.streamPcm(Buffer.alloc(4))).toThrow('already owns');
+    state.finishAudio!();
+    await audio.completion;
+    expect(session.activeStream).toBeUndefined();
+    state.failStreamSetup = true;
+    const failed = session.streamPcm(Buffer.alloc(4));
+    await expect(failed.completion).rejects.toThrow('Stream authentication rejected');
+    expect(session.activeStream).toBeUndefined();
+    state.failStreamSetup = false;
+    const abort = new AbortController();
+    const canceled = session.streamPcm(Buffer.alloc(4), { signal: abort.signal });
+    abort.abort();
+    await expect(canceled.completion).rejects.toThrow();
+    const closing = session.streamPcm(Buffer.alloc(4));
+    await session.close();
+    await expect(closing.completion).rejects.toThrow();
+    expect(session.activeStream).toBeUndefined();
+    expect(changes).toEqual(['raop', undefined, 'raop', undefined, 'raop', undefined, 'raop', undefined]);
+  });
+});
+
 describe('setup, loss and teardown', () => {
   it('allows feature observers to close again during teardown without duplicating lifecycle events', async () => {
     const session = new DeviceSession(device, { credentials: { airplay: keys } });

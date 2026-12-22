@@ -148,6 +148,17 @@ export class DeviceSession extends EventEmitter {
     this.credentials = { ...options.credentials };
     this.controller = controllerInfo(options.controller);
     this.streaming = new SessionStreaming(device, this.credentials, this.controller);
+    this.streaming.on('ownership', handle => {
+      this.emit('streamOwnership', handle);
+      this.emit('featureAvailability', { stream: handle?.protocol });
+      if (this.state === 'ready') {
+        this.publish('nowPlaying', this.nowPlaying);
+        this.publish('volume', this.volume);
+        this.publish('outputDevices', this.outputDevices);
+      }
+    });
+    this.streaming.on('nowPlaying', snapshot => { if (this.state === 'ready') this.publish('nowPlaying', snapshot); });
+    this.streaming.on('volume', volume => { if (this.state === 'ready') this.publish('volume', volume); });
     this.preferences = { ...options.preferences };
     this.requirements = options.transports ?? {};
     this.settleMs = options.settleMs;

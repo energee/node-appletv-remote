@@ -4,7 +4,17 @@ import { AirPlayPlaybackSession, type AirPlayFilePlaybackOptions, type AirPlayPl
 import { RaopStream, type RaopMetadata, type RaopPcmSource, type RaopStreamOptions } from './raop/stream.js';
 import type { DiscoveredDeviceInfo } from './discovery.js';
 import type { ControllerInfo } from './controller.js';
-import type { SessionCredentials } from './session.js';
+import type { SessionCredentials, SessionOperation } from './session.js';
+import type { FeatureAvailability } from './appletv.js';
+import { NowPlayingInfo, PlaybackState, MediaType } from './now-playing-info.js';
+
+const OWNED_OPERATIONS: Partial<Record<SessionOperation, true>> = {
+  stop: true, play: true, pause: true, playPause: true, next: true, previous: true,
+  skipForward: true, skipBackward: true, volumeUp: true, volumeDown: true, setVolume: true,
+  setPosition: true, setShuffle: true, setRepeat: true, getNowPlaying: true, getState: true,
+  requestPlaybackQueue: true, requestArtwork: true,
+  addOutputDevices: true, removeOutputDevices: true, setOutputDevices: true,
+};
 
 export interface SessionPlaybackOptions extends AirPlayPlaybackOptions { signal?: AbortSignal; }
 export interface SessionFilePlaybackOptions extends AirPlayFilePlaybackOptions { signal?: AbortSignal; }
@@ -34,9 +44,20 @@ interface Ownership {
 export class SessionStreaming extends EventEmitter {
   private owned?: Ownership;
   private closed = false;
+  private snapshot = new NowPlayingInfo({ hasPlayback: false }, {});
+  private acceptedVolume?: number;
   constructor(private readonly device: DiscoveredDeviceInfo, private readonly credentials: SessionCredentials,
     private readonly controller: ControllerInfo) { super(); }
-  get active(): SessionStream | undefined { return this.owned?.handle; }
+  get active(): SessionPlayback | SessionAudio | undefined { return this.owned?.handle; }
+  get nowPlaying(): NowPlayingInfo { return this.snapshot; }
+  get volume(): number | undefined { return this.acceptedVolume; }
+  owns(operation: SessionOperation): boolean { return !!this.owned && OWNED_OPERATIONS[operation] === true; }
+  availability(operation: SessionOperation): FeatureAvailability | undefined {
+    if (!this.owns(operation)) return undefined;
+    if (operation === 'stop' || operation === 'getNowPlaying') return 'supported';
+    if (operation === 'setVolume' && this.active?.protocol === 'raop') return 'unknown';
+    return 'unsupported';
+  }
 
   private assertAvailable(): void {
     if (this.closed) throw new Error('Session streaming is closed');
