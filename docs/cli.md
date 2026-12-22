@@ -54,6 +54,7 @@ atv app launch com.netflix.Netflix [deviceId] # bundle ID or URL / URL scheme
 atv account list [deviceId]       # tab-separated account ID and name
 atv account switch <account-id> [deviceId]
 atv power [deviceId]             # on, off, or unknown
+atv control-center [deviceId]    # experimental Companion PageDown shortcut; see below
 atv command guide [deviceId]      # extra Companion button
 atv click [action] [deviceId]     # touch click; same actions as command
 atv swipe 100 500 900 500 250 [deviceId]  # x1 y1 x2 y2 (0..1000) and duration ms (1..60000)
@@ -418,6 +419,7 @@ Action rows include every supported alias/subcommand; request rejection produces
 | `command play`, `command guide` (representative correlated media/Companion buttons) | `{"command":"play","action":"singleTap","acknowledged":true}` (the command field echoes the actual key) |
 | `stop`, `seek`, `skip-forward`, `skip-backward`, `shuffle`, `repeat` | `{"acknowledged":true}` |
 | `volume`, `click`, `swipe` | `{"acknowledged":false}` |
+| `control-center` (experimental) | `{"acknowledged":true}` (not verified visible success) |
 | `output list`, `output add`, `output remove`, `output set` | `{"items":[{"id":"psi-uuid","name":"Speaker"}],"acknowledged":true}` |
 | `app list`, `account list` | `{"items":[{"id":"identifier","name":"Display name"}],"acknowledged":true}` |
 | `app launch`, `account switch` | `{"acknowledged":true}` |
