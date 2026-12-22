@@ -10,6 +10,7 @@ import { parseTargets, TargetedMdns } from './targeted-mdns.js';
 import type { TargetedService } from './targeted-mdns.js';
 import { isIP } from 'node:net';
 import { servicePolicy, type ServicePolicy, type ServiceProtocol } from './service-policy.js';
+import { advertisedDeviceInfo, type DeviceInfoSnapshot } from './device-info.js';
 
 /** Fields this library reads from an `_airplay._tcp` TXT record. */
 export interface AirPlayTxtRecord {
