@@ -216,7 +216,7 @@ post-close status request; it is not independent socket inspection or proof of
 remote teardown. The library sends no `/stop`, so playback may continue on the
 receiver: the operator must stop it and record the resulting screen state.
 No physical legacy receiver run is claimed by this tooling. Local verifier tests:
-`node --test scripts/verify-legacy-airplay.test.mjs` (no network or playback).
+`npx vitest run scripts/verify-legacy-airplay.test.mjs` (no network or playback).
 
 ## RAOP and AirPlay 2 audio (experimental, partial #22)
 

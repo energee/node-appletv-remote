@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import { classifyError, validateConfig, verifyLegacyPlayback } from './verify-legacy-airplay.mjs';
 
 const config = { authorized: true, legacy: true, finiteMedia: true, host: '192.0.2.10', port: 7000, url: 'https://media.invalid/private.mp4?token=SECRET', duration: 120, position: 30, runMs: 200, pollMs: 100 };
