@@ -20,6 +20,7 @@ import { DmapPairing } from '../dmap/pairing.js';
 import { RaopStream } from '../raop/stream.js';
 import { openRaopInput, type RaopInput } from '../raop/input.js';
 import { featureRows } from './features.js';
+import { runWizard, terminalWizardIO } from './wizard.js';
 import { Bonjour, type Service } from 'bonjour-service';
 import { readFileSync, writeFileSync, existsSync, realpathSync } from 'node:fs';
 import { isIPv4 } from 'node:net';
