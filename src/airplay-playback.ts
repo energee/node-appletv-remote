@@ -425,6 +425,8 @@ export class AirPlayPlaybackSession {
       } else if (state !== 'idle' && !this.closed && this.pushedState !== 'stopped') {
         // Some receivers confirm playback only in a playbackInfo response.
         this.releaseOwner ??= ownPlayback(this.credentials.serverLTPK, this);
+        this.playbackStarted = true;
+        this.startupWaiter?.resolve();
       }
       return { state, duration: cmTime(info.duration), position: cmTime(info.position), rate: info.rate as number | undefined };
     } catch (error) { this.fail(error as Error); throw error; }

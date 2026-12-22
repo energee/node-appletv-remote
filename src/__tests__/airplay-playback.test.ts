@@ -432,6 +432,22 @@ describe('AirPlay URL playback', () => {
     try { await playback.playUrl('https://example.org/movie.mp4'); expect(await playback.getStatus()).toEqual({ state, rate: 0 }); }
     finally { playback.close(); await fake.close(); }
   });
+  it.each(['playing', 'paused'])('accepts status-only %s confirmation during startup', async state => {
+    const fake = await receiver({ holdStatus: true });
+    const playback = new Playback('127.0.0.1', fake.port, fake.credentials);
+    const started = playback.playUrl('https://example.org/movie.m3u8', 0, { startupTimeoutMs: 1000 });
+    void started.catch(() => {});
+    try {
+      await vi.waitFor(() => expect(fake.commands.at(-1)?.type).toBe('setRate'));
+      const status = playback.getStatus();
+      await vi.waitFor(() => expect(fake.commands.at(-1)?.type).toBe('playbackInfo'));
+      fake.push({ kind: 'response', messageID: fake.commands.at(-1)!.messageID, info: { playbackState: state } });
+      expect((await status).state).toBe(state);
+      await started;
+      expect(localPlayback(fake.credentials.serverLTPK)).toBe(playback);
+    } finally { playback.close(); await fake.close(); }
+  });
+
   it('recognizes status-only playback and never revives a stopped owner on delayed events', async () => {
     const fake = await receiver({ holdStatus: true });
     const playback = new Playback('127.0.0.1', fake.port, fake.credentials);
