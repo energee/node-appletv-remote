@@ -22,6 +22,10 @@ atv messages [deviceId]           # stream raw MRP messages until Ctrl+C
 atv keyboard [deviceId]           # stream keyboard/text events
 atv --help                       # complete syntax and available keys
 
+# AirPlay media playback (requires atv pair; owns a separate session)
+atv play-url https://media.example/master.m3u8 "Living Room" --position 12.5
+atv --json play-url https://media.example/master.m3u8 --startup-timeout 20 --timeout 3600
+
 # AirPlay/MRP-only operations
 atv stop [deviceId]
 atv seek 120.5 [deviceId]         # absolute position in seconds (>= 0)
@@ -235,6 +239,39 @@ height }` after saving. Missing artwork returns `available: false` plus the same
 requested hints, without a path/byte count or file write. `0` in `requested`
 means automatic, not the image's actual dimension. Image bytes are never emitted
 to JSON stdout. Receiver sizing behavior has not been hardware-verified.
+## AirPlay URL playback
+
+`atv play-url <http(s)-url> [device] [--position <seconds>] [--startup-timeout <seconds>] [--timeout <seconds>]`
+queues media using `AirPlayPlaybackSession`, not `launchApp`, remote-control play, or RAOP audio decoding.
+The optional selector uses paired keys, aliases, or whole stored names. Only typed **AirPlay HAP**
+credentials from `atv pair` are eligible; Companion, standalone MRP, legacy RAOP, and unclassified
+credentials are never substituted. Stored AirPlay endpoint overrides take precedence over discovery
+hints. URL, selector syntax, position and deadlines are validated before connecting. Position is
+nonnegative seconds representable in milliseconds; deadlines are positive seconds, at most
+2147483.647. The startup deadline defaults to 15 seconds after acceptance; the total lifetime limit
+defaults to 86400 seconds, including discovery/setup, paused playback and buffering.
+
+The command owns an independent session until a receiver-confirmed `stopped`, error, timeout or
+SIGINT/SIGTERM. Keep the process alive: exiting closes playback. Ctrl+C exits 130, SIGTERM exits 143;
+errors/timeouts exit nonzero. Loading/idle is not considered completion. Acceptance alone prints
+“playback not yet confirmed”; a later receiver playing/paused status prints “Receiver playback
+observed.” This is receiver telemetry, not proof of visible video. There is no retry, fallback
+authentication, or local URL probe.
+
+In JSON mode, `event` records have `data.phase: "accepted"` then `"playing"` with independent
+`accepted` and `observedPlayback` booleans. A normal terminal `result` contains
+`{"accepted":true,"observedPlayback":true,"reason":"completed"}`. Playback errors contain a safe
+`code` (`playback_failed` or `playback_timeout`), `message` and those booleans; signal cancellation
+uses the common `cancelled` error. Neither text nor JSON diagnostics include the media URL,
+its query string, userinfo, receiver error payloads, or credentials. Avoid putting secret URLs
+in shell history or shared process listings.
+
+The **receiver**, not this computer, must reach the URL. Web pages and app deep links are not
+media streams. Media support depends on the receiver; this does not transcode or support DRM.
+HLS has been observed working on AppleTV5,3/AppleTV6,2 with tvOS 26.6; progressive MP4 remained
+loading/black on those devices, including public HTTP(S) MP4 URLs. A timeout is not proof of an
+invalid URL. See [hardware observations and format limitations](audio-and-playback.md#known-limitations).
+The CLI lifecycle is covered by synthetic tests; no additional physical-device validation is claimed.
 
 ## JSON Lines mode
 

@@ -26,6 +26,8 @@ import { openRaopInput, type RaopInput } from '../raop/input.js';
 import { featureRows } from './features.js';
 import { runWizard, terminalWizardIO } from './wizard.js';
 import { artworkArguments, type ArtworkArguments } from './artwork-options.js';
+import { AirPlayPlaybackSession } from '../airplay-playback.js';
+import { mediaArguments, runMediaPlayback, MediaPlaybackError } from './airplay-media.js';
 import { Bonjour, type Service } from 'bonjour-service';
 import { readFileSync, writeFileSync, existsSync, realpathSync } from 'node:fs';
 import { isIPv4 } from 'node:net';
@@ -788,6 +790,9 @@ function help(): void {
   atv command <key> [action] [device]  Send a routed key or Companion button (alias: cmd);
                                        action: singleTap (default), doubleTap, hold
                                        (case-insensitive)
+  atv play-url <http(s)-url> [device] [--position <seconds>]
+                                       [--startup-timeout <seconds>] [--timeout <seconds>]
+                                       Own AirPlay playback until stopped; Ctrl+C cancels
   atv stop [device]
   atv seek <seconds> [device]          Absolute position, >= 0
   atv skip-forward <seconds> [device]  Positive interval
@@ -889,6 +894,8 @@ interface JsonOperationContext {
   signal: AbortSignal;
   select(id: string): void;
   register(client: DeviceSession): void;
+  registerPlayback?(client: AirPlayPlaybackSession): void;
+  event?(data: Record<string, unknown>): void;
 }
 
 function commandFailure(error: unknown, client: DeviceSession): never {
@@ -1055,6 +1062,9 @@ function jsonError(error: unknown): Record<string, unknown> {
   const protocol = error && typeof error === 'object' && 'errorCode' in error ? error.errorCode : undefined;
   let code = 'operation_failed';
   let message = 'Operation failed';
+  if (error instanceof MediaPlaybackError) {
+    return { code: error.code, message: error.message, accepted: error.accepted, observedPlayback: error.observedPlayback };
+  }
   if (error instanceof JsonOutputLimitError) { code = 'output_limit'; message = error.message; }
   else if (/Unsupported in JSON mode/i.test(detail)) { code = 'unsupported'; message = 'Command is unsupported in JSON mode'; }
   else if (/No text field is focused|not focused/i.test(detail)) { code = 'text_unfocused'; message = 'No text field is focused'; }
@@ -1180,7 +1190,7 @@ async function mainJson(argv: string[]): Promise<void> {
   const [command, ...args] = argv;
   const writer = new JsonLineWriter();
   const controller = new AbortController();
-  let active: DeviceSession | undefined;
+  let active: { close(): void | Promise<void> } | undefined;
   let selectedId: string | undefined;
   let cancelled = false;
   const cancel = (exitCode: number, signal?: string) => {
@@ -1221,6 +1231,8 @@ async function mainJson(argv: string[]): Promise<void> {
       signal: controller.signal,
       select: id => { selectedId = id; },
       register: client => { active = client; },
+      registerPlayback: client => { active = client; },
+      event: data => writer.write(jsonRecord('event', command, data, selectedId)),
     };
     const result = await main(argv, true, context);
     if (cancelled) return;
@@ -1338,6 +1350,34 @@ export async function main(argv: string[], jsonInternal = false, context?: JsonO
     }
     case 'settings': return cmdSettings(args, jsonInternal);
     case 'unpair': return cmdUnpair(args, jsonInternal);
+    case 'play-url': {
+      const playback = mediaArguments(args);
+      let selectedId: string | undefined;
+      const result = await runMediaPlayback(playback, async signal => {
+        const record = await loadRecord(playback.device, 'airplay');
+        selectedId = record.key;
+        context?.select(record.key);
+        signal.throwIfAborted();
+        const store = await storage();
+        const configured = store.resolveConnection(record.key, 'airplay');
+        let { address, port } = configured.endpoint;
+        if (!address || !port) {
+          const discovered = await findDevice(record, device => device.port > 0, signal);
+          address = record.settings?.airplay?.endpoint?.address ?? discovered.address;
+          port = record.settings?.airplay?.endpoint?.port ?? discovered.port;
+        }
+        signal.throwIfAborted();
+        const session = new AirPlayPlaybackSession(address, port, configured.credentials!);
+        context?.registerPlayback?.(session);
+        return session;
+      }, phase => {
+        if (jsonInternal) context?.event?.({ phase, accepted: true, observedPlayback: phase === 'playing' });
+        else console.log(phase === 'accepted' ? 'AirPlay request accepted; playback not yet confirmed.' : 'Receiver playback observed.');
+      }, context?.signal);
+      if (jsonInternal) return { data: { ...result }, deviceId: selectedId };
+      console.log('Receiver stopped; playback session closed.');
+      return;
+    }
     case 'command': case 'cmd': {
       const { action, rest } = splitAction(args, 1);
       argumentsFor(rest, 1, 'command <key> [action] [device]');
@@ -1534,6 +1574,6 @@ if (isScript) {
     // The command has already awaited owned-transport cleanup; only the executable may force exit.
     if (error instanceof JsonOutputStalledError) process.exit(1);
     console.error(`Error: ${error instanceof Error ? error.message : String(error)}`);
-    process.exitCode = 1;
+    if (!(error instanceof MediaPlaybackError && error.code === 'cancelled')) process.exitCode = 1;
   });
 }
