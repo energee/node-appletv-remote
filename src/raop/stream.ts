@@ -12,7 +12,7 @@ import { Readable } from 'node:stream';
 import { EventEmitter } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { audioPacket, sealAudioPacket, timingReply, syncPacket, PacketHistory, FRAMES_PER_PACKET, SAMPLE_RATE, PACKET_BYTES } from './packets.js';
-import { legacyDigestAuthorization, parseLegacyDigestChallenge } from './digest.js';
+import { legacyDigestAuthorization, parseLegacyDigestChallenge, type LegacyDigestEvidence } from './digest.js';
 import { setupAirPlay2Audio, type AirPlay2Audio } from './airplay2.js';
 import { verifyLegacyPairing } from '../auth/legacy-pair-verify.js';
 import { connectSocket, parseHTTPMessage } from '../connection.js';
@@ -61,6 +61,8 @@ export interface RaopStreamOptions {
   credentials?: HAPCredentials;
   /** Legacy RAOP receiver password. Never supported for AirPlay 2 receivers. */
   password?: string;
+  /** A validated legacy ANNOUNCE challenge, before retry. Never indicates authentication success. */
+  onLegacyDigestChallenge?: (evidence: LegacyDigestEvidence) => void;
 }
 interface Response { headers: Record<string, string>; code: number; body: Buffer; wwwAuthenticate: string[] }
 
@@ -180,14 +182,16 @@ export class RtspClient {
     return request;
   }
   /** Retry exactly the first legacy ANNOUNCE after its single supported Digest challenge. */
-  async requestLegacyAnnounce(headers: Record<string, string>, body: Buffer, password: string, signal?: AbortSignal): Promise<Response> {
+  async requestLegacyAnnounce(headers: Record<string, string>, body: Buffer, password: string, signal?: AbortSignal,
+    report?: RaopStreamOptions['onLegacyDigestChallenge']): Promise<Response> {
     const response = await this.request('ANNOUNCE', headers, body, signal, 5000, this.uri, true);
     if (response.code !== 401) {
       if (response.code !== 200) throw new Error(`RAOP ANNOUNCE: ${response.code}`);
       return response;
     }
     if (response.wwwAuthenticate.length !== 1) throw new Error('Ambiguous RAOP authentication challenge');
-    const authorization = legacyDigestAuthorization(parseLegacyDigestChallenge(response.wwwAuthenticate[0]!), 'ANNOUNCE', this.uri, password);
+    const challenge = parseLegacyDigestChallenge(response.wwwAuthenticate[0]!, report);
+    const authorization = legacyDigestAuthorization(challenge, 'ANNOUNCE', this.uri, password);
     return this.request('ANNOUNCE', { ...headers, Authorization: authorization }, body, signal);
   }
 }
@@ -433,7 +437,7 @@ export class RaopStream extends EventEmitter<{ nowPlaying: [snapshot: RaopNowPla
         serverPort = airplay2.serverPort; receiverControlPort = airplay2.controlPort;
       } else {
         const sdp = `v=0\r\no=iTunes ${this.ssrc} 0 IN IP4 ${client.socket.localAddress}\r\ns=iTunes\r\nc=IN IP4 ${this.address}\r\nt=0 0\r\nm=audio 0 RTP/AVP 96\r\na=rtpmap:96 L16/44100/2\r\na=fmtp:96 352 0 16 40 10 14 2 255 0 0 44100\r\n`;
-        if (password !== undefined) await client.requestLegacyAnnounce({ 'Content-Type': 'application/sdp' }, Buffer.from(sdp), password, controller.signal);
+        if (password !== undefined) await client.requestLegacyAnnounce({ 'Content-Type': 'application/sdp' }, Buffer.from(sdp), password, controller.signal, options.onLegacyDigestChallenge);
         else await client.request('ANNOUNCE', { 'Content-Type': 'application/sdp' }, Buffer.from(sdp), controller.signal);
         const setup = await client.request('SETUP', { Transport: `RTP/AVP/UDP;unicast;interleaved=0-1;mode=record;control_port=${control.address().port};timing_port=${timing.address().port}` }, undefined, controller.signal);
         const session = setup.headers.session?.split(';')[0];

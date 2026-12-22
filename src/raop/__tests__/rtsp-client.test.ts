@@ -182,7 +182,10 @@ describe('RtspClient legacy Digest ANNOUNCE', () => {
       return rtspReply(request);
     });
     const body = Buffer.from('v=0\r\n');
-    await receiver.client.requestLegacyAnnounce({ 'Content-Type': 'application/sdp' }, body, 'not-on-the-wire');
+    const evidence: unknown[] = [];
+    await receiver.client.requestLegacyAnnounce({ 'Content-Type': 'application/sdp' }, body, 'not-on-the-wire',
+      undefined, report => evidence.push(report));
+    expect(evidence).toStrictEqual([{ scheme: 'Digest', algorithm: 'MD5', qop: 'absent', opaque: true }]);
     expect(receiver.requests).toHaveLength(2);
     expect(receiver.requests.map(request => request.startLine)).toEqual(['ANNOUNCE rtsp://127.0.0.1/42 RTSP/1.0', 'ANNOUNCE rtsp://127.0.0.1/42 RTSP/1.0']);
     expect(receiver.requests.map(request => request.headers.cseq)).toEqual(['1', '2']);
@@ -200,8 +203,10 @@ describe('RtspClient legacy Digest ANNOUNCE', () => {
   it('rejects repeated WWW-Authenticate fields without forwarding credentials', async () => {
     const receiver = await peer(request => Buffer.from(`RTSP/1.0 401 Unauthorized\r\nCSeq: ${request.headers.cseq}\r\nWWW-Authenticate: Digest realm="raop", nonce="one"\r\nWWW-Authenticate: Digest realm="raop", nonce="two"\r\nContent-Length: 0\r\n\r\n`));
     const password = 'not-on-the-wire';
-    const failure = receiver.client.requestLegacyAnnounce({}, Buffer.alloc(0), password);
+    const evidence: unknown[] = [];
+    const failure = receiver.client.requestLegacyAnnounce({}, Buffer.alloc(0), password, undefined, report => evidence.push(report));
     await expect(failure).rejects.toThrow(/ambiguous/i);
+    expect(evidence).toEqual([]);
     expect(receiver.requests).toHaveLength(1);
     expect(receiver.requests[0].headers.authorization).toBeUndefined();
   });
