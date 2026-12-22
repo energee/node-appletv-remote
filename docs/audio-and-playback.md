@@ -148,6 +148,76 @@ events, seed proof, rejection and cleanup. Physical password-free and PIN-paired
 legacy receivers are still unverified; loopback acceptance does not establish a
 receiver/media compatibility list. This does not change the tvOS 26.6 MP4 limitations above.
 
+### Operator-run legacy hardware verification
+
+After building the library (`npm run build`), run
+`node scripts/verify-legacy-airplay.mjs --config /private/legacy-run.json`.
+This **starts real URL playback**; use only an explicitly authorized legacy
+receiver and finite test media. It never scans, falls back to modern AirPlay,
+pairs, prompts, changes the credential store, retries, or controls the network.
+Do not run it against an active household session without permission.
+
+Create a private JSON file (keep URLs/tokens and store paths out of shared reports):
+
+```json
+{
+  "authorized": true,
+  "legacy": true,
+  "host": "192.0.2.10",
+  "port": 7000,
+  "url": "https://media.example/finite-test.mp4",
+  "finiteMedia": true,
+  "duration": 120,
+  "position": 30,
+  "runMs": 20000,
+  "pollMs": 1000,
+  "model": "operator-recorded model",
+  "os": "operator-recorded OS",
+  "mediaFormat": "H264 AAC MP4",
+  "capabilities": { "features": "0x1", "srcvers": "220.68" }
+}
+```
+
+Replace the example endpoint, media, duration, labels and capability values with
+the receiver's actual values; example values are not compatibility evidence.
+Only literal receiver IPs are accepted, with explicit ports. Duration must be
+known and positive; position is seconds in `0..duration`. The report records the
+requested relative fraction, the first XML position and its difference from the
+requested seconds, and subsequent numeric status samples. Startup buffering and
+polling delay mean these samples do not establish the visible starting frame.
+Total session time is limited to `runMs` (100–60000 ms); `pollMs` must be between
+100 ms and `runMs`. The deadline includes connection, seed verification and URL
+acceptance, and closes an in-flight request. SIGINT/SIGTERM also close the session.
+
+Password-free is the default. To test an **already-paired legacy seed**, add both
+`"storePath": "/private/existing-atv-store.json"` and `"device": "exact-key-or-alias"`.
+This loads the existing `FileStorage` record's `credentials.raop` only; HAP
+credentials are never substituted. No seed/password/PIN is accepted in arguments
+or config. It performs no import, pairing, save or other storage mutation.
+Acceptance in this mode implies the session completed its existing seed
+pair-verify before `/play`; it does not expose or log the proof exchange.
+
+Stdout is a JSON evidence report, not a hardware pass certificate. It omits the
+receiver address, URL, selected identity, credential material, raw exceptions and
+headers. Only optional operator-entered model/OS/media labels and allowlisted
+numeric capability fields are included; review these declarations before sharing.
+HTTP 401 is categorized without credentials or challenge details. Other failures
+are categorized without raw text. The public API does not expose challenge
+schemes/realms or individual reverse events: URL acceptance establishes that the
+reverse upgrade completed, **not** that an event was received or acknowledged.
+Use a separately sanitized operator trace if those details are needed.
+
+The report always lists missing physical evidence. Confirm the visible media and
+relative starting frame on screen, record model/OS/media and real TXT evidence,
+and repeat separately for password-free and PIN-paired hardware where available.
+Confirm reverse event receipt/acknowledgements and any HTTP challenge through a
+sanitized receiver/operator trace. Cleanup records `close()` and rejection of a
+post-close status request; it is not independent socket inspection or proof of
+remote teardown. The library sends no `/stop`, so playback may continue on the
+receiver: the operator must stop it and record the resulting screen state.
+No physical legacy receiver run is claimed by this tooling. Local verifier tests:
+`node --test scripts/verify-legacy-airplay.test.mjs` (no network or playback).
+
 ## RAOP and AirPlay 2 audio (experimental, partial #22)
 
 `RaopStream` sends actual paced UDP audio, not a playback stub. It is a separate
