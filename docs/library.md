@@ -605,7 +605,8 @@ error reply also settles them (#10).
 `requestArtworkInfo({ width, height, signal, remote })` adds a structured result:
 `{ id, bytes, mimeType, width?, height?, source }`, or `null` for absent/unrecognized
 artwork. `DeviceSession.execute('requestArtworkInfo', options)` supports MRP providers.
-Size hints are non-negative integers; `0` lets the receiver choose that dimension.
+Size hints are non-negative integers. If exactly one MRP hint is `0`, the positive
+hint sets both bounds. The default for an omitted library option is still 400.
 Receivers may ignore them. MIME/dimensions come from PNG/JPEG/GIF/WebP headers, then
 device-reported dimensions when unknown; images are not decoded or authenticated.
 

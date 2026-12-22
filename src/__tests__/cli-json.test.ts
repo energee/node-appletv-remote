@@ -19,6 +19,7 @@ vi.mock('node:fs/promises', () => ({
 vi.mock('../discovery.js', () => ({ scan: vi.fn() }));
 import { main } from '../cli/index.js';
 import { scan } from '../discovery.js';
+import { writeFileSync } from 'node:fs';
 
 type WriteCallback = (error?: Error | null) => void;
 interface RecordLine { type: string; command: string; deviceId?: string; data: Record<string, unknown> }
@@ -134,6 +135,31 @@ it('does not promote missing or nonfinite timing to zero in a reported playback 
   ));
   await main(['--json', 'state']);
   expect(records()).toMatchObject([{ data: { title: 'Song', duration: null, elapsedTime: null, playbackRate: null } }]);
+});
+
+it('reports requested artwork dimensions and output path without emitting image bytes', async () => {
+  const artwork = vi.spyOn(AppleTV.prototype, 'requestArtwork').mockResolvedValue(Buffer.from('private image bytes'));
+  await main(['--json', 'artwork', 'device', 'cover.jpg', '--width', '800']);
+  expect(artwork).toHaveBeenCalledWith(800, 0);
+  expect(records()).toMatchObject([{ type: 'result', deviceId: 'device', data: { available: true, path: 'cover.jpg', bytes: 19, requested: { width: 800, height: 0 } } }]);
+  expect(writeFileSync).toHaveBeenCalledWith('cover.jpg', Buffer.from('private image bytes'));
+  expect(lines.join('')).not.toContain('private image bytes');
+});
+
+it.each([null, Buffer.alloc(0)])('reports absent artwork without writing or inventing an output path', async result => {
+  vi.spyOn(AppleTV.prototype, 'requestArtwork').mockResolvedValue(result);
+  await main(['--json', 'artwork', 'device', 'existing.jpg', '--height', '300']);
+  expect(records()).toMatchObject([{ type: 'result', data: { available: false, requested: { width: 0, height: 300 } } }]);
+  expect(records()[0].data).not.toHaveProperty('path');
+  expect(records()[0].data).not.toHaveProperty('bytes');
+  expect(writeFileSync).not.toHaveBeenCalled();
+});
+
+it('classifies invalid artwork dimensions before connecting or writing files', async () => {
+  await main(['--json', 'artwork', '--width', '0']);
+  expect(records()).toMatchObject([{ type: 'error', data: { code: 'invalid_arguments' } }]);
+  expect(AppleTV.prototype.connect).not.toHaveBeenCalled();
+  expect(writeFileSync).not.toHaveBeenCalled();
 });
 
 it('emits only stable scalar queue metadata, not binary or raw protocol fields', async () => {
