@@ -25,6 +25,7 @@ import { RaopStream } from '../raop/stream.js';
 import { openRaopInput, type RaopInput } from '../raop/input.js';
 import { featureRows } from './features.js';
 import { runWizard, terminalWizardIO } from './wizard.js';
+import { artworkArguments, type ArtworkArguments } from './artwork-options.js';
 import { Bonjour, type Service } from 'bonjour-service';
 import { readFileSync, writeFileSync, existsSync, realpathSync } from 'node:fs';
 import { isIPv4 } from 'node:net';
@@ -824,7 +825,8 @@ function help(): void {
   atv log [file|-] [--protocol name] [--event name] [--from ISO] [--to ISO] [--errors]
   atv watch [device]                Stream normalized state until interrupted
   atv remote | state | queue | messages | keyboard | companion-test [device]
-  atv artwork [device] [output.jpg]
+  atv artwork [device] [output.jpg] [--width <pixels>] [--height <pixels>]
+                                       Positive integer hints; one dimension sets both MRP bounds
   atv info [device]                 Normalized discovery details; never connects or pairs
   atv diagnostics [device] [--connect] [--operation <operation>]
                                       Redacted read-only report; connection checks require --connect
