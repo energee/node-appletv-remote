@@ -58,7 +58,8 @@ export class SessionStreaming extends EventEmitter {
   private snapshot = new NowPlayingInfo({ hasPlayback: false }, {});
   private acceptedVolume?: number;
   constructor(private readonly device: DiscoveredDeviceInfo, private readonly credentials: SessionCredentials,
-    private readonly controller: ControllerInfo) { super(); }
+    private readonly controller: ControllerInfo,
+    private readonly mode: AirPlayPlaybackMode = 'auto') { super(); }
   get active(): SessionPlayback | SessionAudio | undefined { return this.owned?.handle; }
   get nowPlaying(): NowPlayingInfo { return this.snapshot; }
   get volume(): number | undefined { return this.acceptedVolume; }
@@ -98,8 +99,18 @@ export class SessionStreaming extends EventEmitter {
     const { signal } = options;
     signal?.throwIfAborted();
     if (!this.device.port) throw new Error('No AirPlay playback endpoint');
-    if (!this.credentials.airplay) throw new Error('Missing AirPlay playback credentials');
-    const provider = new AirPlayPlaybackSession(this.device.address, this.device.port, this.credentials.airplay, this.controller);
+    const { mode } = selectAirPlayPlayback(this.device, options.mode ?? this.mode);
+    let provider: AirPlayPlaybackSession | LegacyAirPlayPlaybackSession;
+    if (mode === 'modern') {
+      if (!this.credentials.airplay) throw new Error('Modern playback requires AirPlay HAP credentials, not legacy credentials');
+      provider = new AirPlayPlaybackSession(this.device.address, this.device.port, this.credentials.airplay, this.controller);
+    } else {
+      if (options.startupTimeoutMs !== undefined) throw new Error('Legacy playback does not support startup confirmation');
+      if (this.credentials.airplay && this.credentials.legacyAirplay === undefined) {
+        throw new Error('HAP credentials cannot be used for legacy playback; supply legacyAirplay credentials or explicit null for password-free playback');
+      }
+      provider = new LegacyAirPlayPlaybackSession(this.device.address, this.device.port, this.credentials.legacyAirplay ?? undefined);
+    }
     let resolve!: () => void, reject!: (error: unknown) => void;
     const completion = new Promise<void>((yes, no) => { resolve = yes; reject = no; });
     void completion.catch(() => {});

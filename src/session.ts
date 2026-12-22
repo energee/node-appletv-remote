@@ -153,7 +153,7 @@ export class DeviceSession extends EventEmitter {
     super();
     this.credentials = { ...options.credentials };
     this.controller = controllerInfo(options.controller);
-    this.streaming = new SessionStreaming(device, this.credentials, this.controller);
+    this.streaming = new SessionStreaming(device, this.credentials, this.controller, options.playbackMode);
     this.streaming.on('ownership', handle => {
       this.emit('streamOwnership', handle);
       this.emit('featureAvailability', { stream: handle?.protocol });
@@ -174,7 +174,7 @@ export class DeviceSession extends EventEmitter {
     const protocols: ControlProtocol[] = ['airplay', 'mrp', 'companion', 'dmap'];
     this.configured = protocols.filter(protocol => explicit ? Object.hasOwn(options.transports!, protocol) :
       this.credentials[protocol] !== undefined && isSessionEndpointEligible(this.device, protocol));
-    if (!this.configured.length && !(device.port && this.credentials.airplay) && !device.raopPort) throw new Error('No usable configured control transport or streaming endpoint');
+    if (!this.configured.length && !(device.port && (this.credentials.airplay || this.credentials.legacyAirplay !== undefined)) && !device.raopPort) throw new Error('No usable configured control transport or streaming endpoint');
     for (const protocol of this.configured) {
       if (this.credentials[protocol] === undefined) throw new Error(`Missing ${protocol} credentials`);
       if (!isSessionEndpointEligible(this.device, protocol)) throw new Error(`No eligible ${protocol} endpoint`);

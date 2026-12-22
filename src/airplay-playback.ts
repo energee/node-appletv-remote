@@ -285,8 +285,7 @@ export class AirPlayPlaybackSession extends EventEmitter<{ close: [error?: Error
     if (this.started || this.closed) throw new Error('Playback session already started or closed');
     this.started = true;
     try {
-      const address = options.address ?? await routedAddress(this.host, this.port, this.cancellation.signal);
-      if (address.includes('%') || !isIP(address) || address === '0.0.0.0' || (isIP(address) === 6 && /^[.:0]+$/.test(address))) throw new Error('Local media address must be a concrete unscoped IP address');
+      const address = await localMediaAddress(this.host, this.port, options.address, this.cancellation.signal);
       const hls = options.delivery ? options.delivery === 'hls' : extname(path).toLowerCase() === '.mp4';
       const signal = this.cancellation.signal;
       const onError = (error: Error) => this.fail(error);
