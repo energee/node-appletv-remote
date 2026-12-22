@@ -7,6 +7,7 @@
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
+import { waitForPower, type PowerObservation, type PowerWaitOptions } from './power-wait.js';
 import { PairSetup } from './auth/pair-setup.js';
 import { AirPlayConnection } from './connection.js';
 import { LegacyMRPConnection } from './mrp/legacy-connection.js';
@@ -313,6 +314,8 @@ export class AppleTV extends EventEmitter {
    */
   volume?: number;
   powerState: PowerState = PowerState.Unknown;
+  private powerObservations = new WeakMap<object, PowerObservation<PowerState>>();
+  private powerReports = new EventEmitter();
   /** Last text-field focus from Companion RTI; set by connectCompanion()'s `_tiStart` reply, then `_tiStarted`/`_tiStopped` events; unknown before Companion connects and after it closes. */
   textFocusState: KeyboardFocusState = KeyboardFocusState.Unknown;
 
@@ -551,8 +554,10 @@ export class AppleTV extends EventEmitter {
    */
   async fetchPowerState(): Promise<PowerState> {
     if (!this.companionConnection && this.connection) return this.powerState;
+    const connection = this.requireCompanion();
     const content = await this.companionContent('FetchAttentionState');
-    this.updatePowerState(powerStateFromStatus(content.get('state')));
+    if (this.companionConnection !== connection) throw new Error('Companion connection changed during power query');
+    this.recordPowerState(powerStateFromStatus(content.get('state')), connection);
     return this.powerState;
   }
 
@@ -697,6 +702,35 @@ export class AppleTV extends EventEmitter {
   }
 
   // --- Device power ---
+  /**
+   * Wait for reported On/Off on the command's selected transport, bounded by timeoutMs.
+   * Default wake()/suspend() semantics are unchanged. No retries or optimistic state.
+   */
+  async setPowerState(target: PowerState.On | PowerState.Off, options: PowerWaitOptions): Promise<void> {
+    if (target !== PowerState.On && target !== PowerState.Off) throw new Error('Power target must be on or off');
+    const operation = target === PowerState.On ? 'wake' : 'suspend';
+    const companion = this.controlTransport(operation) === 'companion';
+    const connection = companion ? this.requireCompanion() : this.requireConnection();
+    await waitForPower(target, options, {
+      current: () => this.powerObservations.get(connection),
+      observe: (report, lost) => {
+        const observed = (source: object, state: PowerState) => { if (source === connection) report(state); };
+        this.powerReports.on('report', observed);
+        connection.on('close', lost);
+        const closeEvent = companion ? 'companionClose' : 'close';
+        this.on(closeEvent, lost);
+        return () => {
+          this.powerReports.removeListener('report', observed);
+          connection.removeListener('close', lost);
+          this.removeListener(closeEvent, lost);
+        };
+      },
+      subscribe: () => {
+        if (companion) (connection as CompanionConnection).sendMessage('_interest', new Map([['_regEvents', ['SystemStatus', 'TVSystemStatus']]]));
+      },
+      dispatch: () => target === PowerState.On ? this.wake() : this.suspend(),
+    });
+  }
 
   /** Request sleep; Companion power uses release-only HID and state remains observational. */
   async suspend(): Promise<void> {
@@ -1121,6 +1155,12 @@ export class AppleTV extends EventEmitter {
     if (errors.length > 1) throw new AggregateError(errors, `Touch teardown failed: ${errors.map(String).join('; ')}`);
   }
 
+  private recordPowerState(state: PowerState, connection: object): void {
+    this.powerObservations.set(connection, { state, observedAt: performance.now() });
+    this.updatePowerState(state);
+    this.powerReports.emit('report', connection, state);
+  }
+
   /** Cache a power state and emit `powerState` only when it changes. */
   private updatePowerState(state: PowerState): void {
     if (state === this.powerState) return;
@@ -1138,9 +1178,12 @@ export class AppleTV extends EventEmitter {
   /** Re-emit every Companion event and update Companion-derived observational state. */
   private handleCompanionEvent(event: CompanionEvent, connection: CompanionConnection): void {
     this.emit('companionEvent', event);
+    if (this.companionConnection !== connection) return;
     const content = event.data.get('_c');
     if (event.identifier === 'SystemStatus' || event.identifier === 'TVSystemStatus') {
-      this.updatePowerState(powerStateFromStatus(content instanceof Map ? content.get('state') : undefined));
+      const state = powerStateFromStatus(content instanceof Map ? content.get('state') : undefined);
+      if (connection) this.recordPowerState(state, connection);
+      else this.updatePowerState(state);
     }
     if (event.identifier === '_tiStarted' || event.identifier === '_tiStopped') {
       this.updateTextFocusState(content instanceof Map ? textFocusFrom(content) : KeyboardFocusState.Unfocused);
@@ -1186,9 +1229,11 @@ export class AppleTV extends EventEmitter {
 
   /** Emit `message` for every MRP message, plus typed events for the ones this class understands. */
   private handleMRPMessage(msg: Record<string, unknown>): void {
+    const connection = this.connection;
     // Wrap every message and emit
     const wrapped = new Message(msg);
     this.emit('message', wrapped);
+    if (this.connection !== connection) return;
 
     // Handle SetStateMessage (type 4)
     if (msg.type === MessageType.SetState) {
@@ -1231,7 +1276,12 @@ export class AppleTV extends EventEmitter {
     // (hardware, tvOS 26.6). A sleeping Apple TV HD rejects every Companion power request, so this is the power source.
     if (msg.type === MessageType.DeviceInfo || msg.type === MessageType.DeviceInfoUpdate) {
       const count = (msg['.deviceInfoMessage'] as Record<string, unknown> | undefined)?.logicalDeviceCount;
-      if (typeof count === 'number') this.updatePowerState(count > 0 ? PowerState.On : PowerState.Off);
+      if (typeof count === 'number') {
+        const state = count > 0 ? PowerState.On : PowerState.Off;
+        if (this.connection !== connection) return;
+        if (connection) this.recordPowerState(state, connection);
+        else this.updatePowerState(state);
+      }
     }
 
     // DeviceInfo (type 15): remember the output device for SetVolume (clusterID or deviceUID)

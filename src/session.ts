@@ -19,14 +19,14 @@ export interface SessionCredentials {
 const MRP_OPERATIONS = [
   'up', 'down', 'left', 'right', 'select', 'menu', 'home', 'homeHold', 'topMenu', 'playPause',
   'play', 'pause', 'stop', 'next', 'previous', 'skipForward', 'skipBackward', 'volumeUp', 'volumeDown',
-  'setPosition', 'setShuffle', 'setRepeat', 'setVolume', 'wake', 'suspend', 'deleteText',
+  'setPosition', 'setShuffle', 'setRepeat', 'setVolume', 'wake', 'suspend', 'setPowerState', 'deleteText',
   'getNowPlaying', 'getState', 'requestPlaybackQueue', 'requestArtwork',
   'addOutputDevices', 'removeOutputDevices', 'setOutputDevices', 'fetchPowerState', 'subscribePowerState',
 ] as const;
 const COMPANION_OPERATIONS = [
   'up', 'down', 'left', 'right', 'select', 'menu', 'home', 'homeHold', 'playPause',
   'play', 'pause', 'next', 'previous', 'skipForward', 'skipBackward', 'volumeUp', 'volumeDown',
-  'setVolume', 'wake', 'suspend', 'setText', 'insertText', 'clearText', 'getText', 'fetchTextFocusState',
+  'setVolume', 'wake', 'suspend', 'setPowerState', 'setText', 'insertText', 'clearText', 'getText', 'fetchTextFocusState',
   'appList', 'launchApp', 'accountList', 'switchAccount', 'fetchPowerState', 'subscribePowerState',
   'channelUp', 'channelDown', 'screensaver', 'guide', 'pageUp', 'pageDown', 'click', 'swipe',
   'touchAction', 'stopTouch', 'sendCompanionRequest', 'sendCompanionMessage',
@@ -83,7 +83,7 @@ const implementations: Record<ControlProtocol, readonly SessionOperation[]> = {
 };
 const companionFirst: Partial<Record<SessionOperation, true>> = Object.fromEntries([
   ...COMPANION_OPERATIONS.filter(operation => !MRP_OPERATIONS.includes(operation as typeof MRP_OPERATIONS[number])),
-  'wake', 'suspend',
+  'wake', 'suspend', 'setPowerState',
 ].map(operation => [operation, true]));
 const operationFeatures: Partial<Record<SessionOperation, Feature>> = {
   getNowPlaying: 'getState', getState: 'getState', requestPlaybackQueue: 'getState', requestArtwork: 'requestArtwork',

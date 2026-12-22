@@ -87,6 +87,21 @@ describe('operation policy', () => {
     } finally { await session.close(); }
   });
 
+  it('confirms power on the selected command provider rather than a conflicting state authority', async () => {
+    const session = new DeviceSession(device, { credentials: { airplay: keys, companion: keys }, preferences: { setPowerState: 'companion' } });
+    await session.connect();
+    try {
+      let confirmed = false;
+      const waiting = session.execute('setPowerState', PowerState.On, { timeoutMs: 100 }).then(() => { confirmed = true; });
+      state.mrp[0].emit('mrp-message', { type: MessageType.DeviceInfo, '.deviceInfoMessage': { logicalDeviceCount: 1 } });
+      await Promise.resolve();
+      expect(confirmed).toBe(false);
+      state.companion[0].emit('event', { identifier: 'SystemStatus', data: new Map<OpackValue, OpackValue>([['_c', new Map([['state', 3]])]]) });
+      await waiting;
+      expect(confirmed).toBe(true);
+    } finally { await session.close(); }
+  });
+
   it('uses strict per-operation override and emits only its volume provider', async () => {
     const session = new DeviceSession(device, { credentials: { airplay: keys, companion: keys }, preferences: { play: 'companion', setVolume: 'companion' } });
     const volumes: number[] = [];
