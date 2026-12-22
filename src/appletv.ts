@@ -14,6 +14,7 @@ import { AirPlayConnection } from './connection.js';
 import { LegacyMRPConnection } from './mrp/legacy-connection.js';
 import { MRP_ERROR_NO_NOW_PLAYING_CLIENT, type MRPConnection, type MRPReplyError } from './mrp/connection.js';
 import { Credentials } from './credentials.js';
+import { localPlayback } from './local-playback.js';
 import { MRPMessage, HID_KEY_MAP, MessageType, PLAYER_STATE_FIELDS } from './mrp/messages.js';
 import { NowPlayingInfo } from './now-playing-info.js';
 import { DEFAULT_PLAYER, PlayerState, carriesState } from './mrp/player-state.js';
@@ -308,6 +309,7 @@ export class AppleTV extends EventEmitter {
   private reportedOutputs: OutputDevice[] = [];
   /** Transports that emitted connect/companionConnect; only these report close events. */
   private readyTransports = new WeakSet<object>();
+  private readonly receivers = new WeakMap<object, Buffer>();
   /** Identifier of the reporting device when it leads the group; not a routable output in `set`. */
   private reportedLeader?: string;
   private pendingRouting?: { identifier: string; check: () => void; reject: (error: Error) => void };
@@ -395,6 +397,7 @@ export class AppleTV extends EventEmitter {
     try {
       await connection.connect();
       if (this.connection !== connection) throw new Error('Connection closed during setup');
+      this.receivers.set(connection, credentials.serverLTPK);
       this.readyTransports.add(connection);
       this.requestMRPVolume();
       this.emit('connect');
@@ -500,6 +503,7 @@ export class AppleTV extends EventEmitter {
       await this.startTextSession().catch((err: Error) => this.emit('companionError', err));
       if (this.companionConnection !== connection) throw new Error('Companion closed during setup');
       connection.sendMessage('_interest', new Map([['_regEvents', ['_iMC']]]));
+      this.receivers.set(connection, credentials.serverLTPK);
       this.readyTransports.add(connection);
       this.emit('companionConnect');
     } catch (err) {
@@ -599,7 +603,21 @@ export class AppleTV extends EventEmitter {
   /** Press Home and hold it for one second before releasing. */
   async homeHold(): Promise<void> { await this.home('hold'); }
   async topMenu(action: InputAction = 'singleTap'): Promise<void> { await this.sendKey('top_menu', action); }
-  async playPause(action: InputAction = 'singleTap'): Promise<void> { await this.controlButton('playPause', COMPANION_HID.playPause, action); }
+  async playPause(action: InputAction = 'singleTap'): Promise<void> {
+    if (action !== 'singleTap') return this.controlButton('playPause', COMPANION_HID.playPause, action);
+    if (this.controlTransport('playPause') === 'mrp') return this.sendMediaCommand(Command.TogglePlayPause);
+
+    // Companion has no toggle media command. The AirPlay player ignores the HID tap.
+    const connection = this.requireCompanion();
+    const receiver = this.receivers.get(connection);
+    const owner = receiver && localPlayback(receiver);
+    if (!owner) return this.companionButton(COMPANION_HID.playPause);
+    const { state } = await owner.getStatus();
+    if (connection !== this.companionConnection || localPlayback(receiver) !== owner || state === 'idle') {
+      throw new Error('AirPlay playback changed during toggle');
+    }
+    await this.checkedCompanion(connection, '_mcc', new Map([['_mcc', state === 'playing' ? 2 : 1]]));
+  }
   /** Skip forward by positive finite seconds; omitted uses the MRP app default or Companion's ten seconds. */
   async skipForward(seconds?: number): Promise<void> { await this.controlMedia('skipForward', 18, 7, seconds, 1); }
   /** Skip backward by positive finite seconds; omitted uses the MRP app default or Companion's ten seconds. */

@@ -470,6 +470,15 @@ export class AirPlayPlaybackSession extends EventEmitter<{ close: [error?: Error
         queueMicrotask(() => this.emit('end'));
       }
       if (info.rate !== undefined && (typeof info.rate !== 'number' || !Number.isFinite(info.rate))) throw new Error('Invalid playback rate');
+      if (received === 'stopped') {
+        this.pushedState = 'stopped';
+        this.endItem();
+      } else if (state !== 'idle' && !this.closed && this.pushedState !== 'stopped') {
+        // Some receivers confirm playback only in a playbackInfo response.
+        this.releaseOwner ??= ownPlayback(this.credentials.serverLTPK, this);
+        this.playbackStarted = true;
+        this.startupWaiter?.resolve();
+      }
       return { state, duration: cmTime(info.duration), position: cmTime(info.position), rate: info.rate as number | undefined };
     } catch (error) { this.fail(error as Error); throw error; }
     finally { this.infoWaiters.delete(messageID); }
@@ -500,6 +509,7 @@ export class AirPlayPlaybackSession extends EventEmitter<{ close: [error?: Error
         void this.checkResume(from, target).catch(error => this.fail(error));
       }
       if (event.name === 'playing' || event.name === 'paused') {
+        this.releaseOwner ??= ownPlayback(this.credentials.serverLTPK, this);
         this.playbackStarted = true;
         this.startupWaiter?.resolve();
       } else if (event.name === 'stopped' && this.startupWaiter) {
