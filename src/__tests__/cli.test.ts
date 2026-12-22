@@ -37,7 +37,7 @@ describe('CLI timing defaults', () => {
     await done;
     expect(AppleTV.prototype.close).toHaveBeenCalledOnce();
   });
-  it.each([[['power'], 'fetchPowerState', 'on'], [['text', 'focus'], 'fetchTextFocusState', 'focused'], [['app', 'list'], 'appList', []], [['account', 'list'], 'accountList', []]] as const)(
+  it.each([[['power'], 'fetchPowerState', 'on'], [['text', 'focus'], 'fetchTextFocusState', 'focused'], [['text', 'get'], 'getText', ''], [['app', 'list'], 'appList', []], [['account', 'list'], 'accountList', []]] as const)(
     'skips the post-send wait for read-only %j', async (args, method, result) => {
       vi.unstubAllEnvs();
       vi.useFakeTimers();
@@ -141,6 +141,30 @@ describe('CLI operations', () => {
     expect(scan).toHaveBeenCalledWith({ timeout: 5000, hosts: ['192.0.2.8', '2001:db8::8'] });
     await expect(run(['scan', '--host', 'not-an-ip'])).rejects.toThrow('Invalid discovery host');
     expect(scan).toHaveBeenCalledTimes(1);
+  });
+  it.each(['', '秘密\nsecond line'])('reads focused text %j without editing or diagnostics', async text => {
+    vi.spyOn(AppleTV.prototype, 'getText').mockResolvedValue(text);
+    vi.spyOn(AppleTV.prototype, 'setText');
+    await run(['text', 'get']);
+    expect(console.log).toHaveBeenCalledWith(text);
+    expect(console.error).not.toHaveBeenCalledWith(expect.stringContaining(text || 'private'));
+    expect(AppleTV.prototype.setText).not.toHaveBeenCalled();
+  });
+  it('does not expose text carried by an RTI failure in human errors', async () => {
+    vi.spyOn(AppleTV.prototype, 'getText').mockRejectedValue(new Error('private typed text'));
+    await expect(run(['text', 'get'])).rejects.toThrow(/^Operation failed$/);
+    expect(AppleTV.prototype.close).toHaveBeenCalledOnce();
+  });
+  it('sanitizes private text-read setup failures as well as operation failures', async () => {
+    vi.mocked(AppleTV.prototype.connectCompanion).mockRejectedValue(new Error('private field contents'));
+    await expect(run(['text', 'get'])).rejects.toThrow(/^Operation failed$/);
+    expect(console.error).not.toHaveBeenCalledWith(expect.stringContaining('private field contents'));
+    expect(AppleTV.prototype.close).toHaveBeenCalledOnce();
+  });
+  it('does not expose private text that resembles a JSON-mode diagnostic', async () => {
+    vi.spyOn(AppleTV.prototype, 'getText').mockRejectedValue(new Error('Unsupported in JSON mode: private field contents'));
+    await expect(run(['text', 'get'])).rejects.toThrow(/^Command is unsupported in JSON mode$/);
+    expect(console.error).not.toHaveBeenCalledWith(expect.stringContaining('private field contents'));
   });
   it('shows help without a connection', async () => {
     await run(['--help']);

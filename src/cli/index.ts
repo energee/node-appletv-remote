@@ -263,7 +263,7 @@ async function connectCached(record: DeviceRecord, accepts: (device: DiscoveredD
 }
 
 /** Use the same typed configuration and per-operation routing policy as public library consumers. */
-async function connectSession(deviceId?: string, operations?: readonly SessionOperation[], protocol?: ControlProtocol, context?: JsonOperationContext, retry = true): Promise<DeviceSession> {
+async function connectSession(deviceId?: string, operations?: readonly SessionOperation[], protocol?: ControlProtocol, context?: JsonOperationContext, retry = true, privateResult = false): Promise<DeviceSession> {
   const record = await loadRecord(deviceId, protocol);
   context?.select(record.key);
   context?.signal.throwIfAborted();
@@ -308,7 +308,7 @@ async function connectSession(deviceId?: string, operations?: readonly SessionOp
     commandDeviceIds.set(session, record.key);
     context?.register(session);
     context?.signal.throwIfAborted();
-    session.on('transportError', ({ protocol: source, error }: { protocol: ControlProtocol; error: Error }) => console.error(`${source} error: ${error.message}`));
+    session.on('transportError', ({ protocol: source, error }: { protocol: ControlProtocol; error: Error }) => console.error(`${source} error: ${privateResult ? 'Control transport failed' : error.message}`));
     await session.connect();
     return session;
   }, context?.signal, retry);
@@ -702,6 +702,7 @@ function help(): void {
   atv volume <0..100> [device]
   atv text <set|append> <text> [device] Quote text, including "" for empty text
   atv text clear [device]
+  atv text get [device]                Read focused text without editing it
   atv text focus [device]              Print focused, unfocused, or unknown
   atv app list [device]
   atv app launch <bundle-id-or-url> [device]
@@ -943,13 +944,19 @@ function playbackData(info: NowPlayingInfo): Record<string, unknown> {
   };
 }
 
+/** Preserve classification without retaining private RTI error messages. */
+class SafeCommandError extends Error {
+  constructor(readonly data: Record<string, unknown>) { super(data.message as string); }
+}
+
 function jsonError(error: unknown): Record<string, unknown> {
+  if (error instanceof SafeCommandError) return error.data;
   const detail = error instanceof Error ? error.message : '';
   const protocol = error && typeof error === 'object' && 'errorCode' in error ? error.errorCode : undefined;
   let code = 'operation_failed';
   let message = 'Operation failed';
   if (error instanceof JsonOutputLimitError) { code = 'output_limit'; message = error.message; }
-  else if (/Unsupported in JSON mode/i.test(detail)) { code = 'unsupported'; message = detail; }
+  else if (/Unsupported in JSON mode/i.test(detail)) { code = 'unsupported'; message = 'Command is unsupported in JSON mode'; }
   else if (/No text field is focused|not focused/i.test(detail)) { code = 'text_unfocused'; message = 'No text field is focused'; }
   // "No configured implementation": no stored pairing's protocol can perform the operation.
   else if (error instanceof SyntaxError || /credentials|paired device|No configured implementation/i.test(detail)) {
@@ -1282,6 +1289,10 @@ export async function main(argv: string[], jsonInternal = false, context?: JsonO
       if (action === 'clear') {
         argumentsFor(values, 0, 'text clear [device]');
         device = values[0]; selectedOperation = 'clearText'; operation = (atv) => atv.execute('clearText');
+      } else if (action === 'get') {
+        argumentsFor(values, 0, 'text get [device]');
+        device = values[0]; acknowledged = true; waitAfterSend = false; selectedOperation = 'getText';
+        operation = (atv) => atv.execute('getText');
       } else if (action === 'focus') {
         argumentsFor(values, 0, 'text focus [device]');
         device = values[0]; acknowledged = true; waitAfterSend = false; selectedOperation = 'fetchTextFocusState';
@@ -1292,7 +1303,7 @@ export async function main(argv: string[], jsonInternal = false, context?: JsonO
         device = values[1];
         selectedOperation = action === 'set' ? 'setText' : 'insertText';
         operation = (atv) => action === 'set' ? atv.execute('setText', values[0]) : atv.execute('insertText', values[0]);
-      } else throw new Error('Usage: atv text <set|append|clear|focus> ...');
+      } else throw new Error('Usage: atv text <set|append|clear|get|focus> ...');
       break;
     }
     case 'app': case 'account': {
@@ -1346,8 +1357,9 @@ export async function main(argv: string[], jsonInternal = false, context?: JsonO
       }
     default: throw new Error(`Unknown command: ${cmd}. Run "atv --help".`);
   }
-  const atv = await connectSession(device, [selectedOperation], undefined, context);
+  let atv: DeviceSession | undefined;
   try {
+    atv = await connectSession(device, [selectedOperation], undefined, context, true, selectedOperation === 'getText');
     context?.signal.throwIfAborted();
     const result = await operation(atv);
     // Give unacknowledged sends time to reach the TV before close() destroys the socket.
@@ -1361,8 +1373,12 @@ export async function main(argv: string[], jsonInternal = false, context?: JsonO
     if (Array.isArray(result)) {
       for (const item of result) console.log(`${'bundleId' in item ? item.bundleId : item.id}\t${item.name}`);
     } else if (result !== undefined) console.log(result);
-  } catch (error) { commandFailure(error, atv); } finally {
-    await atv.close();
+  } catch (error) {
+    const failure = selectedOperation === 'getText' ? new SafeCommandError(jsonError(error)) : error;
+    if (atv) commandFailure(failure, atv);
+    throw failure;
+  } finally {
+    await atv?.close();
   }
 }
 
