@@ -17,6 +17,9 @@ describe('normalized device evidence', () => {
     expect(advertisedDeviceInfo('Unknown')).toEqual({ sources: {} });
     expect(advertisedDeviceInfo('AppleTV99,1').osFamily).toBeUndefined();
   });
+  it.each(['constructor', 'toString', '__proto__'])('treats prototype property %s as an unknown raw model', model => {
+    expect(advertisedDeviceInfo(model)).toEqual({ rawModel: model, sources: { rawModel: 'advertised' } });
+  });
   it('keeps advertised build and OS version separate despite inconsistent evidence', () => {
     expect(advertisedDeviceInfo('AppleTV3,2', { osvers: '26.1', srcvers: '900', deviceid: 'aa:bb:cc:dd:ee:ff', psi: 'output' }, { systembuildversion: '19J346' })).toMatchObject({
       osFamily: 'iOS', version: '26.1', build: '19J346', hardwareAddress: 'AA:BB:CC:DD:EE:FF', outputIdentifier: 'output',

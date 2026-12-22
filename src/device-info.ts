@@ -39,7 +39,7 @@ function mac(value: unknown): string | undefined {
 /** Empty/invalid values remain unknown; an AirPlay source version is not an OS version. */
 export function advertisedDeviceInfo(rawModel: string, airplay: Readonly<Record<string, string>> = {}, mrp: Readonly<Record<string, string>> = {}, raopHardwareAddress?: string): DeviceInfoSnapshot {
   const model = text(rawModel);
-  return deviceInfoSnapshot({ rawModel: model, friendlyModel: model ? MODELS[model] : undefined,
+  return deviceInfoSnapshot({ rawModel: model, friendlyModel: model && Object.hasOwn(MODELS, model) ? MODELS[model] : undefined,
     osFamily: os(model), version: text(airplay.osvers), build: text(mrp.systembuildversion),
     hardwareAddress: mac(airplay.deviceid) ?? mac(mrp.macaddress) ?? mac(raopHardwareAddress), outputIdentifier: text(airplay.psi) });
 }
