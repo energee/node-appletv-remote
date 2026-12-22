@@ -65,10 +65,10 @@ describe('typed protocol settings', () => {
     expect(store.resolveSettings('TV', 'raop')).toMatchObject({ streaming: { timingPort: 6000, controlPort: 6001 } });
   });
   it.each([
-    ['companion', { settleMs: 2 }], ['airplay', { settleMs: -1 }], ['mrp', { settleMs: Infinity }],
+    ['airplay', { settleMs: -1 }], ['mrp', { settleMs: Infinity }],
     ['raop', { streaming: { protocolVersion: '3' } }], ['raop', { streaming: { timingPort: -1 } }],
     ['raop', { streaming: { controlPort: 65536 } }], ['raop', { streaming: { controlPort: 1.5 } }],
-    ['raop', { streaming: { timingPort: 5000, controlPort: 5000 } }], ['airplay', { streaming: {} }],
+    ['raop', { streaming: { timingPort: 5000, controlPort: 5000 } }],
     ['dmap', { controllerName: '\n' }], ['airplay', { endpoint: { address: 'https://user:pass@host' } }],
   ])('rejects invalid %s settings on load and update without changing stored state', async (protocol, settings) => {
     const document = legacyDocument();
@@ -79,6 +79,25 @@ describe('typed protocol settings', () => {
     expect(() => store.setSettings('TV', protocol as 'raop', settings as never)).toThrow('Invalid protocol settings');
     expect(store.dirty).toBe(false);
     expect(store.get('TV')).toEqual(legacyDocument().devices[0]);
+  });
+  it('preserves previously accepted unused fields without resolving or accepting new writes of them', async () => {
+    const document = legacyDocument();
+    const legacy = {
+      companion: { settleMs: 12, controllerName: 'Legacy label' },
+      airplay: { controllerName: 'Old controller', streaming: { custom: 'keep' } },
+    };
+    Object.assign(document.devices[0].settings!, legacy);
+    const store = new MemoryStorage(document);
+    await store.load();
+    expect(store.resolveSettings('TV', 'companion')).toEqual({ endpoint: {} });
+    expect(store.resolveSettings('TV', 'airplay')).toEqual({ endpoint: {}, settleMs: 0 });
+    store.setSettings('TV', 'airplay', { settleMs: 10 });
+    await store.save();
+    await store.load();
+    expect(store.get('TV')?.settings).toMatchObject(legacy);
+    expect(() => store.setSettings('TV', 'companion', { settleMs: 1 } as never)).toThrow('unknown or unsupported');
+    expect(() => store.setSettings('TV', 'airplay', { controllerName: 'New label' } as never)).toThrow('unknown or unsupported');
+    expect(() => store.setSettings('TV', 'airplay', { streaming: {} } as never)).toThrow('unknown or unsupported');
   });
   it.each([
     { password: 'secret' }, { endpoint: { mrpEnabled: false } }, { endpoint: { companionPort: 1000 } },

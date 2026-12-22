@@ -35,8 +35,8 @@ function object(value: unknown): asserts value is Record<string, unknown> {
 export function validateProtocolSettings(protocol: Protocol, value: unknown): void {
   if (!['airplay', 'mrp', 'companion', 'dmap', 'raop'].includes(protocol)) invalid('unsupported protocol');
   object(value);
-  if (value.settleMs !== undefined && ((protocol !== 'airplay' && protocol !== 'mrp') || typeof value.settleMs !== 'number' || !Number.isFinite(value.settleMs) || value.settleMs < 0)) invalid('settleMs is supported only by airplay/mrp and must be nonnegative milliseconds');
-  if (value.controllerName !== undefined && (protocol !== 'dmap' || typeof value.controllerName !== 'string' || !value.controllerName.trim() || /[\x00-\x1f\x7f]/.test(value.controllerName))) invalid('controllerName is supported only by dmap and must be a nonblank display name');
+  if ((protocol === 'airplay' || protocol === 'mrp') && value.settleMs !== undefined && (typeof value.settleMs !== 'number' || !Number.isFinite(value.settleMs) || value.settleMs < 0)) invalid('settleMs must be nonnegative milliseconds');
+  if (protocol === 'dmap' && value.controllerName !== undefined && (typeof value.controllerName !== 'string' || !value.controllerName.trim() || /[\x00-\x1f\x7f]/.test(value.controllerName))) invalid('controllerName must be a nonblank display name');
   if (value.endpoint !== undefined) {
     object(value.endpoint);
     for (const field of ['address', 'companionAddress', 'mrpAddress', 'dmapAddress', 'raopAddress']) {
@@ -48,8 +48,7 @@ export function validateProtocolSettings(protocol: Protocol, value: unknown): vo
       if (port !== undefined && (typeof port !== 'number' || !Number.isInteger(port) || port < (field === 'port' ? 0 : 1) || port > 65535)) invalid('endpoint port must be a valid integer port');
     }
   }
-  if (value.streaming !== undefined) {
-    if (protocol !== 'raop') invalid('streaming is supported only by raop');
+  if (protocol === 'raop' && value.streaming !== undefined) {
     object(value.streaming);
     const { protocolVersion, timingPort, controlPort } = value.streaming;
     if (protocolVersion !== undefined && !['auto', '1', '2'].includes(protocolVersion as string)) invalid('protocolVersion must be auto, 1, or 2');
