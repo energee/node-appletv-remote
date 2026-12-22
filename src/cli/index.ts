@@ -790,6 +790,9 @@ function help(): void {
   atv command <key> [action] [device]  Send a routed key or Companion button (alias: cmd);
                                        action: singleTap (default), doubleTap, hold
                                        (case-insensitive)
+  atv play-file <path> [device] [--address <local-ip>] [--position <seconds>]
+                                       [--startup-timeout <seconds>] [--timeout <seconds>]
+                                       Serve one file only while its AirPlay session is alive
   atv play-url <http(s)-url> [device] [--position <seconds>]
                                        [--startup-timeout <seconds>] [--timeout <seconds>]
                                        Own AirPlay playback until stopped; Ctrl+C cancels
@@ -1350,8 +1353,8 @@ export async function main(argv: string[], jsonInternal = false, context?: JsonO
     }
     case 'settings': return cmdSettings(args, jsonInternal);
     case 'unpair': return cmdUnpair(args, jsonInternal);
-    case 'play-url': {
-      const playback = mediaArguments(args);
+    case 'play-url': case 'play-file': {
+      const playback = mediaArguments(args, cmd === 'play-file' ? 'file' : 'url');
       let selectedId: string | undefined;
       const result = await runMediaPlayback(playback, async signal => {
         const record = await loadRecord(playback.device, 'airplay');
