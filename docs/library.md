@@ -69,9 +69,10 @@ Companion connection. Compare records privately by the known device ID:
 
 This rules out using those result fields to distinguish even these **reported
 power states** in this sample. A targeted scan also browses multicast, and the
-subsequent connection may wake a service. Neither attributes the reply. No
-`_sleep-proxy._udp` registration exchange was captured. These are not labeled
-deep-sleep or absent-host samples.
+subsequent connection may wake a service. A separate five-second Bonjour browse
+resolved one `_sleep-proxy._udp` service, but we did not observe a registration
+or acknowledgement for either TV. Service presence does not attribute the reply.
+These are not labeled deep-sleep or absent-host samples.
 
 For a proxy test, independently label the host state and record registration
 and acknowledgement before sleep. Compare direct, delegated, waking and
