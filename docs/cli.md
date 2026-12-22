@@ -230,6 +230,36 @@ unchanged. Valid version-1 documents retain unrecognized metadata when rewritten
 unsupported versions and malformed known fields reject without replacing the store.
 Writes use a same-directory temporary file and atomic replacement. Failed writes,
 permission changes or replacement leave the old readable document intact.
+
+### Inspecting and changing settings
+
+Use an explicit device key, alias, or whole stored name; no discovery or device connection
+is needed. `list` shows only supported non-secret values and their source (`default`,
+`hint`, `persisted`, or `override`), never credentials or raw storage:
+
+```sh
+atv settings list "Living Room"
+atv settings set "Living Room" airplay.settleMs 750
+atv settings set "Living Room" companion.endpoint.port 49153
+atv settings reset "Living Room" airplay.settleMs
+atv --json settings list "Living Room"
+atv --storage /private/path/devices.json settings list "Living Room"
+```
+
+Supported keys are `airplay.settleMs` and `mrp.settleMs` (finite nonnegative
+milliseconds), and `<protocol>.endpoint.address` / `<protocol>.endpoint.port` for
+`airplay`, `mrp`, `companion`, and `dmap` (a host name/IP without a URL, and an integer
+port from 1 through 65535). These are connection overrides, not receiver preferences.
+`reset` removes only that override, retaining credentials, other settings and devices.
+Changes persist only after a successful atomic save; errors never print adapter contents.
+
+For connections, defaults are overridden by cached/discovered endpoint hints, then
+persisted protocol settings, then explicit per-call options. CLI `ATV_SETTLE_MS`
+overrides both persisted settle delays; otherwise the CLI default is 500 ms.
+An endpoint without a known hint remains discovery-dependent. `--storage <path>`
+selects a different store for all commands and never imports credentials from the
+default home directory into it. `--no-storage` disables storage; settings operations
+then fail with an actionable error. Credential removal is separate from settings reset.
 After an answered pairing prompt, stdin no longer keeps the completed command running;
 callers using an open input pipe do not need to close it to let pairing exit.
 

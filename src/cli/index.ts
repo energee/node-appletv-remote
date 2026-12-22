@@ -14,6 +14,7 @@ import { MessageType, HID_KEY_MAP } from '../mrp/messages.js';
 import { Credentials } from '../credentials.js';
 import type { HAPCredentials } from '../auth/types.js';
 import { FileStorage, type DeviceRecord, type EndpointHints } from '../storage.js';
+import { effectiveSettings, parseSettingValue, resetDeviceSetting, selectStoredDevice, setDeviceSetting, validateSettingKey } from '../settings.js';
 import { DeviceSession, KEY_OPERATIONS, supportsSessionOperation } from '../session.js';
 import type { ControlProtocol, SessionOperation, SessionCredentials } from '../session.js';
 import { DmapPairing } from '../dmap/pairing.js';
@@ -41,14 +42,16 @@ const DEVICES_FILE = join(process.env.HOME ?? '.', '.atv-devices.json');
 const commandDeviceIds = new WeakMap<DeviceSession, string>();
 const commandErrorDeviceIds = new WeakMap<object, string>();
 let cliStore: FileStorage | undefined;
+let selectedStorage: string | undefined = STORAGE_FILE;
 
 /** Load the shared store and perform the one-time, non-destructive legacy import. */
 async function storage(): Promise<FileStorage> {
   if (cliStore) return cliStore;
-  const store = new FileStorage(STORAGE_FILE);
-  const hadDocument = existsSync(STORAGE_FILE);
+  if (selectedStorage === undefined) throw new Error('No configured store; select --storage <path>');
+  const store = new FileStorage(selectedStorage);
+  const hadDocument = existsSync(selectedStorage);
   await store.load();
-  if (!hadDocument) {
+  if (!hadDocument && selectedStorage === STORAGE_FILE) {
     const modern = existsSync(CREDS_FILE) ? JSON.parse(readFileSync(CREDS_FILE, 'utf8')) as Record<string, string> : {};
     const dmap = existsSync(DMAP_FILE) ? JSON.parse(readFileSync(DMAP_FILE, 'utf8')) as Record<string, string> : {};
     const cached = existsSync(DEVICES_FILE) ? JSON.parse(readFileSync(DEVICES_FILE, 'utf8')) as Record<string, EndpointHints> : {};
@@ -684,12 +687,40 @@ async function cmdRaopStream(address: string, input: string, deviceSelector?: st
   }
 }
 
+/** Storage errors are deliberately replaced: adapters and malformed JSON can contain secrets. */
+async function cmdSettings(args: string[], json: boolean): Promise<JsonCommandResult | void> {
+  const [action, selector, key, value] = args;
+  if (!['list', 'set', 'reset'].includes(action) || !selector?.trim() ||
+      args.length !== (action === 'list' ? 2 : action === 'reset' ? 3 : 4)) {
+    throw new Error('Usage: atv settings list <device> | settings set <device> <key> <value> | settings reset <device> <key>');
+  }
+  // Validate user-controlled keys and values before opening storage.
+  const parsed = action === 'set' ? parseSettingValue(key, value) : undefined;
+  if (action === 'reset') validateSettingKey(key);
+  if (selectedStorage === undefined) throw new Error('No configured store; select --storage <path>');
+  let store: FileStorage;
+  try { store = await storage(); } catch { throw new Error('Unable to load configured settings store'); }
+  let record = selectStoredDevice(store, selector);
+  if (action === 'set') record = setDeviceSetting(store, record.key, key, parsed!);
+  if (action === 'reset') record = resetDeviceSetting(store, record.key, key);
+  const settings = effectiveSettings(record, process.env.ATV_SETTLE_MS === undefined ? {} : { settleMs: settleMs() });
+  if (action !== 'list') {
+    try { await store.save(); } catch { throw new Error('Unable to save configured settings store'); }
+  }
+  if (json) return { deviceId: record.key, data: { settings } };
+  for (const setting of settings) console.log(`${setting.key}\t${setting.value ?? '(discovery)'}\t${setting.source}`);
+}
+
 /** Print the CLI syntax; no discovery or credential loading occurs. */
 function help(): void {
   console.log(`Usage:
   atv scan [--host <ip>]...         # find Apple TVs; query known mDNS hosts directly too
   atv wizard                        Guided device and service setup (interactive terminal)
   atv pair | companion-pair
+  atv settings list <device>
+  atv settings set <device> <key> <value>
+  atv settings reset <device> <key>
+  atv [--storage <path> | --no-storage] <command> ...
   atv command <key> [action] [device]  Send a routed key or Companion button (alias: cmd);
                                        action: singleTap (default), doubleTap, hold
                                        (case-insensitive)
@@ -1141,6 +1172,25 @@ async function mainJson(argv: string[]): Promise<void> {
 export async function main(argv: string[], jsonInternal = false, context?: JsonOperationContext): Promise<JsonCommandResult | void> {
   if (!jsonInternal) {
     cliStore = undefined;
+    selectedStorage = STORAGE_FILE;
+    // Global selection applies to every consumer; alternate stores never import default-home secrets.
+    let storageIndex = -1;
+    let storageEnd = -1;
+    for (let index = 0; index < argv.length; index++) {
+      const flag = argv[index];
+      if (flag === '--json') continue;
+      if (flag !== '--storage' && flag !== '--no-storage') break;
+      if (storageIndex >= 0) throw new Error('Usage: select --storage <path> or --no-storage once');
+      storageIndex = index;
+      if (flag === '--no-storage') selectedStorage = undefined;
+      else {
+        const path = argv[++index];
+        if (!path?.trim() || path.startsWith('--')) throw new Error('Usage: --storage <path>');
+        selectedStorage = path;
+      }
+      storageEnd = index;
+    }
+    if (storageIndex >= 0) argv = argv.filter((_, index) => index < storageIndex || index > storageEnd);
     const jsonIndexes = argv.reduce<number[]>((indexes, value, index) => value === '--json' ? [...indexes, index] : indexes, []);
     if (jsonIndexes.length > 1) {
       const writer = new JsonLineWriter();
