@@ -511,7 +511,7 @@ request's timeout. A successful queue reply may still establish legacy unrouted 
 for compatibility, but it must contain state for the model's current player; an
 empty/unrelated reply cannot validate an earlier unrouted push.
 `getState()` remains the raw correlated SetState queue-request API,
-even with a cached snapshot; queue and artwork calls retain their response dependency.
+even with a cached snapshot; queue calls retain their response dependency.
 Queue metadata uses its current `location`; item updates merge by identifier.
 Direct state updates retain omitted fields; a changed `uniqueIdentifier` clears
 old-track metadata. Runtime evidence is discarded on disconnect/reconnect. Inactive players stay separate until
@@ -598,6 +598,51 @@ The handshake sends ClientUpdatesConfig, GetKeyboardSession and
 GetVolumeControlCapabilities without waiting for their replies. Media commands and the legacy heartbeat correlate replies by identifier;
 queue requests additionally require the SetState type, except that a same-identifier
 error reply also settles them (#10).
+
+### Artwork identity, caching and privacy
+
+`AppleTV.requestArtwork(width = 400, height = 400)` still returns `Buffer | null`.
+`requestArtworkInfo({ width, height, signal, remote })` adds a structured result:
+`{ id, bytes, mimeType, width?, height?, source }`, or `null` for absent/unrecognized
+artwork. `DeviceSession.execute('requestArtworkInfo', options)` supports MRP providers.
+Size hints are non-negative integers; `0` lets the receiver choose that dimension.
+Receivers may ignore them. MIME/dimensions come from PNG/JPEG/GIF/WebP headers, then
+device-reported dimensions when unknown; images are not decoded or authenticated.
+
+The opaque ID is scoped to device/item and the advertised artwork identifier,
+falling back to the image bytes. Each client keeps at most eight device-artwork
+entries and 16 MiB, keyed by selected app/player/item and requested dimensions;
+individual images are capped at 4 MiB. Unknown-item results, misses and URL results
+are not cached. Item changes and disconnect clear the cache; disconnect also
+cancels pending artwork operations. Returned buffers are independent of cached
+storage. Abort stops waiting and prevents fallback/cache insertion; an already-sent
+MRP queue request may still finish in the transport.
+
+External artwork URLs are **never fetched by default**, including the Buffer API.
+Callers must explicitly authorize exact HTTPS origins on each structured request:
+
+```typescript
+const image = await atv.requestArtworkInfo({
+  width: 600, height: 0, signal: controller.signal,
+  remote: { allowedOrigins: ['https://images.example.com'], maxBytes: 1024 * 1024, timeoutMs: 3000 },
+});
+```
+
+Fallback uses only the current item's `metadata.artworkURL`, not file URLs or URL
+templates, and only when embedded artwork is absent/unrecognized. It rejects
+userinfo, non-HTTPS/non-443 URLs, fragments, redirects, compressed responses and
+non-public destinations. DNS results must all be public IPv4 and the checked
+address is pinned to the request; IPv6-only hosts are intentionally unsupported.
+The complete download, including DNS, defaults to five seconds (maximum 30 s)
+and 4 MiB; callers may lower either limit. Invalid/disallowed URLs, network/policy
+failures and cancellation reject rather than silently fetching elsewhere.
+No pairing credentials, cookies, authorization headers or device request headers
+are forwarded. The authorized server still learns the client's IP and the
+artwork URL (which can reveal listening/viewing activity); choose a trusted origin.
+URL results are not cached, so a later caller cannot bypass a stricter policy.
+
+Hardware has not been exercised for this API; image metadata, cache behavior and
+network restrictions are covered by isolated tests.
 
 ### MRP diagnostics
 

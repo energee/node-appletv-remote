@@ -221,6 +221,7 @@ export class AppleTV extends EventEmitter {
   private connection?: MRPConnection;
   private airPlayErrorSource?: MRPConnection;
   private playerState = new PlayerState();
+  private readonly artworkCache = new ArtworkCache();
   private volumeAvailability?: Record<string, unknown>;
   private companionMediaControls?: number;
   nowPlaying = new NowPlayingInfo({ hasPlayback: false }, {});
@@ -895,29 +896,35 @@ export class AppleTV extends EventEmitter {
     return conn.sendMRPMessageAndWait(msg, MessageType.SetState, 10000);
   }
 
-  /** Fetch artwork for the current item at the requested size; null if the reply has none. */
-  async requestArtwork(
-    width = 400,
-    height = 400,
-  ): Promise<Buffer | null> {
-    const response = await this.requestPlaybackQueue({
-      location: 0,
-      length: 1,
-      includeMetadata: true,
-      artworkWidth: width,
-      artworkHeight: height,
+  /** Backward-compatible bytes API; never downloads external artwork URLs. */
+  async requestArtwork(width = 400, height = 400): Promise<Buffer | null> {
+    return (await this.requestArtworkInfo({ width, height }))?.bytes ?? null;
+  }
+
+  /** Current-item artwork identity, bytes and known image metadata; remote fallback is opt-in. */
+  async requestArtworkInfo(options: ArtworkOptions = {}): Promise<ArtworkResult | null> {
+    this.requireConnection();
+    return this.artworkCache.request(this.deviceId, options, async (width, height) => {
+      const response = await this.requestPlaybackQueue({
+        location: this.playerState.currentItemLocation,
+        length: 1,
+        includeMetadata: true,
+        artworkWidth: width,
+        artworkHeight: height,
+      });
+      const state = response['.setStateMessage'] as {
+        playbackQueue?: { location?: number };
+        playerPath?: { client?: { bundleIdentifier?: string }; player?: { identifier?: string } };
+      } | undefined;
+      const item = contentItems(response)[state?.playbackQueue?.location ?? 0];
+      const path = state?.playerPath;
+      if (item && (this.nowPlaying.appBundleIdentifier !== (path?.client?.bundleIdentifier ?? '') ||
+        this.nowPlaying.playerIdentifier !== (path?.player?.identifier ?? DEFAULT_PLAYER) ||
+        (this.playerState.currentItemIdentifier !== undefined && this.playerState.currentItemIdentifier !== String(item.identifier)))) {
+        throw new Error('Artwork reply does not match the selected player/item');
+      }
+      return item;
     });
-    const items = contentItems(response);
-    if (items.length > 0) {
-      const artworkData = items[0].artworkData;
-      if (artworkData && Buffer.isBuffer(artworkData)) {
-        return artworkData;
-      }
-      if (artworkData instanceof Uint8Array) {
-        return Buffer.from(artworkData);
-      }
-    }
-    return null;
   }
 
   // --- Type-safe key command ---
@@ -1403,6 +1410,7 @@ export class AppleTV extends EventEmitter {
 
   /** Discard MRP runtime evidence when its transport session ends. */
   private resetRuntimeState(): void {
+    this.artworkCache.close();
     this.playerState = new PlayerState();
     this.volumeAvailability = undefined;
     this.outputDeviceUID = undefined;
@@ -1421,6 +1429,9 @@ export class AppleTV extends EventEmitter {
   /** Publish a fresh snapshot and notify consumers to re-query runtime availability. */
   private publishNowPlaying(): void {
     this.nowPlaying = this.playerState.snapshot();
+    const info = this.nowPlaying;
+    const item = this.playerState.currentItemIdentifier;
+    this.artworkCache.select(item ? JSON.stringify([info.appBundleIdentifier, info.playerIdentifier, item]) : undefined);
     this.emit('nowPlaying', this.nowPlaying);
     this.emit('featureAvailability');
   }
