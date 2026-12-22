@@ -44,7 +44,7 @@ beforeEach(() => {
   vi.spyOn(AppleTV.prototype, 'close').mockResolvedValue(undefined);
   vi.spyOn(DmapClient.prototype, 'connect').mockResolvedValue(undefined);
   vi.spyOn(DmapClient.prototype, 'close').mockImplementation(() => {});
-  vi.mocked(scan).mockResolvedValue([{ name: 'TV', deviceId: 'device', address: '127.0.0.1', port: 1, companionPort: 2, dmapPort: 3, model: 'test' }]);
+  vi.mocked(scan).mockResolvedValue([{ name: 'TV', deviceId: 'device', address: '127.0.0.1', port: 1, companionPort: 2, dmapPort: 3, model: 'test', deviceInfo: { rawModel: 'test', sources: { rawModel: 'advertised' } } }]);
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 

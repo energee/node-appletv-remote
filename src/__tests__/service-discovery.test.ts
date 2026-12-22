@@ -26,6 +26,36 @@ for (const order of [['airplay', 'companion-link'], ['companion-link', 'airplay'
     expect(await pending).toMatchObject([{ deviceId: 'mac', port: 7000, companionPort: 49153, identifiers: ['mac', 'stable'] }]);
   });
 }
+it('normalizes joined advertisements with stable source precedence', async () => {
+  const pending = scan({ timeout: 10 });
+  callbacks.get('companion-link')!({ name: 'TV', host: 'tv.local', addresses: ['192.0.2.40'], port: 49153, txt: { rpMd: 'AppleTV5,3' } });
+  callbacks.get('mediaremotetv')!({ name: 'TV', host: 'tv.local', addresses: ['192.0.2.40'], port: 49152, txt: { SystemBuildVersion: '18K802' } });
+  callbacks.get('airplay')!({ name: 'TV', host: 'tv.local', addresses: ['192.0.2.40'], port: 7000, txt: { model: 'AppleTV6,2', osvers: '14.7', deviceid: 'aa:bb:cc:dd:ee:ff', psi: 'output' } });
+  await vi.advanceTimersByTimeAsync(10);
+  const [device] = await pending;
+  expect(device.deviceInfo).toMatchObject({ rawModel: 'AppleTV6,2', friendlyModel: 'Apple TV 4K (1st generation)', osFamily: 'tvOS', version: '14.7', build: '18K802', hardwareAddress: 'AA:BB:CC:DD:EE:FF', outputIdentifier: 'output', sources: { build: 'advertised' } });
+  expect(device.airplayPsi).toBe('output');
+  expect(device.deviceId).toBe('aa:bb:cc:dd:ee:ff');
+});
+it('uses standalone MRP model and MAC evidence without inventing AirPlay metadata', async () => {
+  const pending = scan({ timeout: 10 });
+  callbacks.get('mediaremotetv')!({ name: 'TV', addresses: ['192.0.2.50'], port: 49152, txt: { UniqueIdentifier: 'mrp-id', ModelName: 'AppleTV6,2', MacAddress: 'aa:bb:cc:dd:ee:ff', SystemBuildVersion: '18K802' } });
+  await vi.advanceTimersByTimeAsync(10);
+  const [device] = await pending;
+  expect(device.deviceInfo).toMatchObject({ rawModel: 'AppleTV6,2', friendlyModel: 'Apple TV 4K (1st generation)', hardwareAddress: 'AA:BB:CC:DD:EE:FF', build: '18K802' });
+  expect(device.deviceInfo.outputIdentifier).toBeUndefined();
+  expect(device.port).toBe(0);
+});
+it('uses a standalone RAOP instance MAC as hardware evidence, not an output identifier', async () => {
+  const pending = scan({ timeout: 10 });
+  callbacks.get('raop')!({ name: 'AABBCCDDEEFF@Speaker', addresses: ['192.0.2.51'], port: 5000, txt: { am: 'AudioAccessory5,1' } });
+  await vi.advanceTimersByTimeAsync(10);
+  const [device] = await pending;
+  expect(device.deviceInfo).toMatchObject({ rawModel: 'AudioAccessory5,1', friendlyModel: 'HomePod mini', hardwareAddress: 'AA:BB:CC:DD:EE:FF', sources: { hardwareAddress: 'advertised' } });
+  expect(device.deviceInfo.outputIdentifier).toBeUndefined();
+  expect(device.deviceId).toBe('AA:BB:CC:DD:EE:FF');
+  expect(device.airplayPsi).toBeUndefined();
+});
 it('exposes the AirPlay psi as the output-routing identifier', async () => {
   const pending = scan({ timeout: 10 });
   callbacks.get('airplay')!({ name: 'Speaker', addresses: ['192.0.2.40'], port: 7000, txt: { deviceid: 'DA:92:F3:26:15:13', pi: 'dea389db-fc26-4277-901c-acff208c0b18', psi: 'DA92F326-1513-45C3-8B1D-25E95F4DC7F2' } });

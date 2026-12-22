@@ -8,6 +8,8 @@ export { servicePolicy } from './service-policy.js';
 export { planSetup, setupDevice } from './pairing-workflow.js';
 export type { SetupCredentials, SetupStep, SetupPin, SetupDriver, SetupStatus, SetupPhase, SetupServiceResult, SetupResult, SetupOptions } from './pairing-workflow.js';
 export type { ServicePolicy, ServiceProtocol, PairingRequirement, PasswordRequirement } from './service-policy.js';
+export { advertisedDeviceInfo, deviceInfoSnapshot } from './device-info.js';
+export type { DeviceInfoFields, DeviceInfoSnapshot, DeviceInfoSource, DeviceOS } from './device-info.js';
 export { AppleTV, Key, TextInputActionType, ShuffleState, RepeatState, PowerState, KeyboardFocusState, TouchAction, INPUT_ACTIONS } from './appletv.js';
 export type { KeyboardInfo, TextInputEvent, CompanionEvent, App, UserAccount, ConnectOptions, Feature, FeatureAvailability, InputAction, OutputDevice } from './appletv.js';
 export type { PowerWaitOptions } from './power-wait.js';

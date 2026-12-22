@@ -35,7 +35,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(scan).mockImplementation(async () => {
     if (input.discoveryError) throw input.discoveryError;
-    return [{ name: 'TV', deviceId: 'device', address: '127.0.0.1', port: 1, companionPort: 2, model: 'test' }];
+    return [{ name: 'TV', deviceId: 'device', address: '127.0.0.1', port: 1, companionPort: 2, model: 'test', deviceInfo: { rawModel: 'test', sources: { rawModel: 'advertised' as const } } }];
   });
   vi.stubEnv('ATV_SETTLE_MS', '0'); vi.stubEnv('ATV_POST_SEND_MS', '0');
   vi.spyOn(process.stdout, 'write').mockImplementation(capture);
