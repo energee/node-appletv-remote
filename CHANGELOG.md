@@ -19,6 +19,7 @@
 
 ### Fixed
 
+- Refresh artwork when a player reuses the same item for new track metadata.
 - Companion pair-setup works on tvOS 27. The Apple TV now answers M1 with an empty `0x01` frame
   before M2, which pair-setup tried to decode as OPACK and failed with
   `OPACK: unexpected end of buffer` before any PIN was shown. Empty frames are now skipped, as the
