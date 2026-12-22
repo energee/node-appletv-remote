@@ -429,7 +429,7 @@ describe('AirPlay URL playback', () => {
     } finally { playback.close(); await fake.close(); }
   });
 
-  it.each(['paused', 'stopped'])('does not correct a stale resume reply after a newer %s event', async name => {
+  it.each([['paused', 'paused'], ['stopped', 'stopped'], ['paused', 'playing']] as const)('does not correct a stale resume reply after %s then %s', async (name, finalState) => {
     const fake = await receiver({ holdStatus: true });
     const playback = new Playback('127.0.0.1', fake.port, fake.credentials);
     const position = { value: 5, flags: 1, timescale: 1 };
@@ -442,8 +442,9 @@ describe('AirPlay URL playback', () => {
       fake.push({ type: 'playbackState', name: 'playing' });
       await vi.waitFor(() => expect(fake.commands.at(-1)?.type).toBe('playbackInfo'));
       fake.push({ type: 'playbackState', name });
+      if (finalState !== name) fake.push({ type: 'playbackState', name: finalState });
       fake.push({ kind: 'response', messageID: fake.commands.at(-1)!.messageID, info: { playbackState: 'playing', position, rate: 1 } });
-      await vi.waitFor(() => expect(playback.state).toBe(name));
+      await vi.waitFor(() => expect(playback.state).toBe(finalState));
       const barrier = playback.getStatus();
       await vi.waitFor(() => expect(fake.commands.filter(c => c.type === 'playbackInfo')).toHaveLength(3));
       fake.push({ kind: 'response', messageID: fake.commands.at(-1)!.messageID, info: { playbackState: name } });

@@ -239,6 +239,7 @@ export class AirPlayPlaybackSession {
   private failure?: Error;
   private localFile?: LocalFileServer;
   private pausedSeek?: { from: number; target: MediaTime };
+  private resumeGeneration = 0;
 
 
   constructor(private host: string, private port: number, private credentials: HAPCredentials) {}
@@ -394,8 +395,9 @@ export class AirPlayPlaybackSession {
   // position on a remote Play. Only correct an observed rollback, once per seek.
   private async checkResume(from: number, target: MediaTime): Promise<void> {
     const seekId = this.seekId;
+    const generation = this.resumeGeneration;
     const { position, state, rate } = await this.getStatus();
-    if (this.closed || this.seeking || seekId !== this.seekId || this.pushedState !== 'playing') return;
+    if (this.closed || this.seeking || seekId !== this.seekId || generation !== this.resumeGeneration || this.pushedState !== 'playing') return;
     if (state !== 'playing' || position === undefined || !this.itemId) return;
     // Allow one second of progress after Play. A third position may be another controller's seek.
     if (Math.abs(position - from) <= 1 && Math.abs(position - target.value / target.timescale) > 1) {
@@ -432,6 +434,7 @@ export class AirPlayPlaybackSession {
       if (typeof received !== 'string' || !['loading', 'playing', 'paused', 'stopped'].includes(received)) throw new Error('Invalid playback state');
       const state = received === 'playing' || received === 'paused' ? received : 'idle';
       if (received === 'stopped') {
+        this.resumeGeneration++;
         this.pausedSeek = undefined;
         this.localFile?.close();
       }
@@ -453,6 +456,7 @@ export class AirPlayPlaybackSession {
       this.fail(new Error(`Playback error ${error?.code ?? 'unknown'} (${error?.domain ?? 'unknown domain'})`));
     }
     else if (event.type === 'playbackState' && typeof event.name === 'string') {
+      if (event.name !== 'playing') this.resumeGeneration++;
       this.pushedState = event.name;
       if (event.name === 'stopped') {
         this.pausedSeek = undefined;
