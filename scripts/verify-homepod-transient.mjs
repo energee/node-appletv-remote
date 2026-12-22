@@ -71,8 +71,12 @@ export async function verifyHomePod({ scan, RaopStream, io, select = selectRecei
     if (!['yes', 'no', 'unknown'].includes(answer)) throw new Error('Answer yes, no, or unknown.');
     observations[key] = answer;
   }
+  const confirmed = ['completion', 'cancellation', 'audibleCompletion', 'stoppedAfterCompletion',
+    'audibleCancellation', 'stoppedAfterCancellation'].every(key => outcomes[key] === true) &&
+    Object.values(observations).every(answer => answer === 'yes');
   return {
     issue: 77,
+    outcome: confirmed ? 'operator-confirmed' : 'physical-checks-not-confirmed',
     authentication: 'transient-without-credentials',
     operatorReportedHardware: { model: modelAnswer, software },
     automated: {
@@ -103,7 +107,9 @@ export async function main(args = process.argv.slice(2)) {
   const io = createTerminalIO();
   try {
     const { scan, RaopStream } = await import('../dist/index.js');
-    console.log(JSON.stringify(await verifyHomePod({ scan, RaopStream, io }), null, 2));
+    const report = await verifyHomePod({ scan, RaopStream, io });
+    console.log(JSON.stringify(report, null, 2));
+    if (report.outcome !== 'operator-confirmed') process.exitCode = 1;
   } finally {
     io.close();
   }

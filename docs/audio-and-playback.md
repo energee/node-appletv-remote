@@ -300,8 +300,11 @@ Authorize normal completion and cancellation separately. Each uses a fresh
 not while merely waiting for pairing. The shared helper checks source lifecycle
 and bounded cancellation settlement. JSON keeps programmatic outcomes separate
 from operator-reported audibility, cancellation stopping and absence of a new
-observable pairing. A resolved stream is not proof of audible playback, remote
-socket cleanup, or the receiver's trust-store contents. The script performs no
+observable pairing. Only affirmative answers for every check produce
+`operator-confirmed`; negative or unknown observations produce
+`physical-checks-not-confirmed` and a nonzero exit. A resolved stream is not proof
+of audible playback, remote socket cleanup, or the receiver's trust-store contents.
+The script performs no
 credential-file I/O; it does not inspect any existing local credential store.
 
 Record the sanitized JSON only after reviewing it. H2 remains **unverified**

@@ -108,10 +108,30 @@ test('uses fresh transient-only senders and separates sanitized outcomes from ma
   assert.equal(report.automated.volumeWrites, 'not-requested');
   assert.equal(report.manual.noNewPairingObserved, 'unknown');
   assert.equal(report.manual.audibleCompletion, true);
+  assert.equal(report.outcome, 'physical-checks-not-confirmed');
   assert.equal(report.manual.cleanRemoteTeardown, 'not-proven-by-stream-settlement');
   const output = JSON.stringify(report);
   for (const privateValue of ['private-name', 'private-id', 'private receiver text', device.raopAddress]) {
     assert.ok(!output.includes(privateValue));
+  }
+});
+
+test('hardware confirmation requires every stream and physical observation to pass', async () => {
+  const passing = {
+    completion: true, cancellation: true, audibleCompletion: true, audibleCancellation: true,
+    stoppedAfterCompletion: true, stoppedAfterCancellation: true,
+  };
+  for (const failed of [undefined, ...Object.keys(passing), 'receiverAvailableAfterRuns', 'noNewPairingObserved']) {
+    const outcomes = { ...passing };
+    if (failed in outcomes) outcomes[failed] = false;
+    const report = await verifyHomePod({
+      select: async () => receiver(),
+      io: terminal(['HomePod', '26.2', 'SAFE',
+        failed === 'receiverAvailableAfterRuns' ? 'no' : 'yes',
+        failed === 'noNewPairingObserved' ? 'unknown' : 'yes']),
+      checks: async () => outcomes,
+    });
+    assert.equal(report.outcome, failed ? 'physical-checks-not-confirmed' : 'operator-confirmed', failed);
   }
 });
 
