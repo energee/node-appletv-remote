@@ -55,7 +55,7 @@ export interface MediaSession {
   playUrl(url: string, position: number): Promise<void>;
   playFile(path: string, position: number, options: { address?: string }): Promise<void>;
   getStatus(): Promise<AirPlayPlaybackStatus>;
-  close(): void;
+  close(): void | Promise<void>;
 }
 export interface MediaResult {
   accepted: boolean;
@@ -188,6 +188,7 @@ export async function runMediaPlayback(
     controller.signal.removeEventListener('abort', aborted);
     process.removeListener('SIGINT', interrupt);
     process.removeListener('SIGTERM', terminate);
-    session?.close();
+    try { await session?.close(); }
+    catch { throw new MediaPlaybackError('playback_failed', 'Playback cleanup failed', accepted, observedPlayback); }
   }
 }

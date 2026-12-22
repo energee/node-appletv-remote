@@ -114,7 +114,7 @@ and HLS seeking. Reports from other models and versions are welcome.
 | IPv6 (global, ULA, link-local) | Verified for MRP and Companion |
 | AirPlay 2 audio streaming (`RaopStream`) | Library PCM/WAV and FFmpeg-decoded MP3/cancel verified. Paired CLI local MP3/FLAC and HTTP MP3 were audible on AppleTV6,2 / tvOS 26.6; native SIGINT closed the decoder and sender. RAOP text/artwork/progress requests were accepted but not displayed on tvOS 26.6 (#22, #80). |
 | Text entry and text-focus events | Verified (focus, set, clear) |
-| Media URL and temporary local-file playback | HLS verified; progressive MP4 does not play on these two models on tvOS 26.6 ([known limitation](https://github.com/energee/node-appletv-remote/blob/main/docs/audio-and-playback.md#known-limitations)) |
+| Media URL and temporary local-file playback | HLS supported. Local MP4 video uses FFmpeg to remux to HLS; [direct progressive MP4 limitations](docs/audio-and-playback.md#known-limitations) still apply. |
 | Legacy Apple TV 2/3 (DMAP), legacy RAOP receivers, HomePods | Unverified, no hardware available |
 | Standalone MRP (tvOS < 15) | Unverified, no hardware available |
 | Companion-only path | App, focus and power reads verified on AppleTV6,2 / tvOS 26.6. Sleep, wake, repeated commands and Home after wake verified without MRP on AppleTV6,2 / tvOS 26.6.1 ([#84](https://github.com/energee/node-appletv-remote/issues/84)). Media and volume issues remain open (#83). |

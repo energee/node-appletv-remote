@@ -284,9 +284,10 @@ Quote paths containing spaces. The file must be a readable regular file; directo
 and unreadable paths fail before discovery or playback listener creation. The selected paired device
 must be valid before the scoped listener is opened.
 
-The temporary HTTP server serves a private snapshot of **one file only**, at a random access path.
-It provides GET/HEAD and single byte-range support for receiver fetching/seeking, never directory
-listings or neighboring files. Temporary access URLs and local file paths are not printed in
+Local .mp4 video requires FFmpeg. The sender remuxes to HLS without re-encoding
+and needs temporary space for a private source copy plus the whole HLS presentation. Only the
+playlist and generated media are served at a random access path. Other files are
+served directly with GET/HEAD and single byte-range support. Temporary access URLs and local file paths are not printed in
 results or errors. Missing/invalid local files produce JSON error code `invalid_media_file`, with
 `accepted:false` and `observedPlayback:false`.
 
@@ -298,10 +299,7 @@ not TLS or authentication; do not expose this listener to untrusted networks.
 
 The listener remains alive during playback, pauses and buffering. Rejection, setup/playback errors,
 disconnect, startup/lifetime timeout, normal receiver-confirmed stop, Ctrl+C and SIGTERM all close
-the owned session and its listener. Snapshot cleanup follows listener shutdown. Media is served
-as-is without transcoding or DRM support: the receiver must support its container/codecs. Local
-progressive MP4 shares the [documented receiver limitations](audio-and-playback.md#known-limitations);
-a successful HTTP range response is not proof that video played. No new hardware evidence is claimed.
+the owned session and its listener. Temporary files are removed after shutdown. DRM and transcoding are not supported.
 
 ## JSON Lines mode
 
