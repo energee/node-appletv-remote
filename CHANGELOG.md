@@ -23,6 +23,7 @@
 - Local `.mp4` playback now uses FFmpeg to serve HLS without re-encoding. Use
   `delivery: 'direct'` to keep serving the original bytes.
 - Preserve paused AirPlay seeks when a remote resumes playback at the old position.
+- End the local AirPlay queue on stop instead of leaving the player paused.
 - Use MRP TogglePlayPause and explicit Companion commands for locally owned AirPlay video.
 - Companion pair-setup works on tvOS 27. The Apple TV now answers M1 with an empty `0x01` frame
   before M2, which pair-setup tried to decode as OPACK and failed with
