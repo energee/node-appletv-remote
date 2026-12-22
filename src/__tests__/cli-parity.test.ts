@@ -170,7 +170,8 @@ describe('DMAP', () => {
   it('gives desktop pairing instructions instead of an Apple TV Settings menu', async () => {
     const captured = mockPairing();
     vi.mocked(scan).mockResolvedValue([{ name: 'Office Music', deviceId: 'dmap-desktop:192.0.2.5:3689',
-      address: '192.0.2.5', port: 0, model: 'Desktop Music/iTunes', dmapPort: 3689, dmapService: 'desktop' }]);
+      address: '192.0.2.5', port: 0, model: 'Desktop Music/iTunes', dmapPort: 3689, dmapService: 'desktop',
+      deviceInfo: { rawModel: 'Desktop Music/iTunes', sources: { rawModel: 'advertised' } } }]);
     vi.spyOn(DmapPairing.prototype, 'finish').mockReturnValue('0xAAAAAAAAAAAAAAAA');
     await run(['dmap-pair', '192.0.2.10']);
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining(`Remote pairing (if available) and enter PIN ${captured.options?.pin}.`));

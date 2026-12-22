@@ -322,8 +322,7 @@ async function connectSession(deviceId?: string, operations?: readonly SessionOp
       companionAddress: companion?.companionAddress ?? companion?.address ?? device.companionAddress ?? device.address,
       companionPort: companion?.companionPort ?? companion?.port ?? device.companionPort,
       dmapAddress: dmap?.dmapAddress ?? dmap?.address ?? device.dmapAddress ?? device.address,
-      dmapPort: dmap?.dmapPort ?? dmap?.port ?? device.dmapPort,
-      dmapService: dmap?.dmapService ?? device.dmapService };
+      dmapPort: dmap?.dmapPort ?? dmap?.port ?? device.dmapPort };
   };
   const accepts = (device: DiscoveredDeviceInfo) => {
     try { new DeviceSession(configuredDevice(device), options); return true; } catch { return false; }

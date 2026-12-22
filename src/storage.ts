@@ -20,7 +20,7 @@ export type ProtocolCredentials = Partial<Record<'airplay' | 'mrp' | 'companion'
   raop?: { clientId: string; seed: string };
   dmap?: { guid: string };
 };
-export interface EndpointHints { name?: string; model?: string; address?: string; port?: number; companionAddress?: string; companionPort?: number; mrpAddress?: string; mrpPort?: number; mrpEnabled?: boolean; dmapAddress?: string; dmapPort?: number; raopAddress?: string; raopPort?: number; }
+export interface EndpointHints { name?: string; model?: string; address?: string; port?: number; companionAddress?: string; companionPort?: number; mrpAddress?: string; mrpPort?: number; mrpEnabled?: boolean; dmapAddress?: string; dmapPort?: number; dmapService?: 'desktop'; raopAddress?: string; raopPort?: number; }
 export type DeviceSettings = Partial<ProtocolSettingsMap>;
 export interface DeviceRecord { key: string; aliases: string[]; credentials?: ProtocolCredentials; settings?: DeviceSettings; hints?: EndpointHints; }
 /**

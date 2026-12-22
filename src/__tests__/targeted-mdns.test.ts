@@ -146,6 +146,9 @@ describe('targeted mDNS', () => {
     } finally { resolver.close(); }
   });
 
+    } finally { resolver.close(); }
+  });
+
   it('accepts an IPv4 multicast reply on the selected loopback interface', async () => {
     const { socket: responder, port } = await bind('127.0.0.1');
     const instance = 'living-room._airplay._tcp.local';

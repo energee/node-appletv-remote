@@ -58,7 +58,7 @@ const wizard = command('wizard', 'Interactive device and service setup', [], und
 wizard.protocols = [...protocols, 'raop'];
 const pair = command('pair', 'Interactively pair with AirPlay/MRP', [], undefined, false); pair.protocols = ['airplay', 'mrp'];
 const companionPair = command('companion-pair', 'Interactively pair with Companion', [], undefined, false); companionPair.protocols = ['companion'];
-const dmapPair = command('dmap-pair', 'Pair a legacy TV using this computer’s local IPv4 address', [required('local-ipv4')], undefined, false); dmapPair.protocols = ['dmap'];
+const dmapPair = command('dmap-pair', 'Pair a legacy TV or Music/iTunes using this computer’s local IPv4 address', [required('local-ipv4')], undefined, false); dmapPair.protocols = ['dmap'];
 const dmap = command('dmap', 'Send a legacy DMAP command or read state', [required('command', [...Object.keys(DMAP_COMMANDS), 'state']), device], undefined, false); dmap.protocols = ['dmap'];
 const scan = command('scan', 'Find devices, optionally querying known mDNS hosts', [{ name: '--host ip', required: false, description: 'Repeatable IPv4 or IPv6 host option' }], undefined, false);
 

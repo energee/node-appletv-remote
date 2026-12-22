@@ -267,7 +267,7 @@ export async function scan(options: ScanOptions = {}): Promise<DiscoveredDevice[
         const dmapAddress = dmap?.addresses.find(address => primaryAddresses.includes(address));
         const identifiers = [...new Set([airplay, mrp, dmap, companion, raop].flatMap((r) => r?.ids ?? []))];
         const build = Number(mrp?.txt.systembuildversion?.match(/^(\d+)[A-Z]/)?.[1]);
-        const model = airplay?.txt.model ?? companion?.txt.rpmd ?? mrp?.txt.modelname ?? raop?.txt.am ?? supplemental[index]?.model ?? (dmap ? 'Legacy DMAP device' : 'Unknown');
+        const model = desktop ? 'Desktop Music/iTunes' : airplay?.txt.model ?? companion?.txt.rpmd ?? mrp?.txt.modelname ?? raop?.txt.am ?? supplemental[index]?.model ?? (dmap ? 'Legacy DMAP device' : 'Unknown');
         return new DiscoveredDevice({
           name: desktop ? dmap.txt['machine name'] || 'Music/iTunes' :
             primary === raop ? parseRaopName(raop.service.name)!.name :
