@@ -21,7 +21,7 @@ const MRP_OPERATIONS = [
   'up', 'down', 'left', 'right', 'select', 'menu', 'home', 'homeHold', 'topMenu', 'playPause',
   'play', 'pause', 'stop', 'next', 'previous', 'skipForward', 'skipBackward', 'volumeUp', 'volumeDown',
   'setPosition', 'setShuffle', 'setRepeat', 'setVolume', 'wake', 'suspend', 'setPowerState', 'deleteText',
-  'getNowPlaying', 'getState', 'requestPlaybackQueue', 'requestArtwork',
+  'getNowPlaying', 'getState', 'requestPlaybackQueue', 'requestArtwork', 'requestArtworkInfo',
   'addOutputDevices', 'removeOutputDevices', 'setOutputDevices', 'fetchPowerState', 'subscribePowerState',
 ] as const;
 const COMPANION_OPERATIONS = [
@@ -90,7 +90,7 @@ const companionFirst: Partial<Record<SessionOperation, true>> = Object.fromEntri
   'wake', 'suspend', 'setPowerState',
 ].map(operation => [operation, true]));
 const operationFeatures: Partial<Record<SessionOperation, Feature>> = {
-  getNowPlaying: 'getState', getState: 'getState', requestPlaybackQueue: 'getState', requestArtwork: 'requestArtwork',
+  getNowPlaying: 'getState', getState: 'getState', requestPlaybackQueue: 'getState', requestArtwork: 'requestArtwork', requestArtworkInfo: 'requestArtwork',
   insertText: 'setText', clearText: 'setText', getText: 'setText',
 };
 
