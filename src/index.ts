@@ -11,6 +11,7 @@ export type { ServicePolicy, ServiceProtocol, PairingRequirement, PasswordRequir
 export { AppleTV, Key, TextInputActionType, ShuffleState, RepeatState, PowerState, KeyboardFocusState, TouchAction, INPUT_ACTIONS } from './appletv.js';
 export type { KeyboardInfo, TextInputEvent, CompanionEvent, App, UserAccount, ConnectOptions, Feature, FeatureAvailability, InputAction, OutputDevice } from './appletv.js';
 export type { PowerWaitOptions } from './power-wait.js';
+export type { ControllerInfo } from './controller.js';
 export { CompanionConnection } from './companion/connection.js';
 export { PairSetup } from './auth/pair-setup.js';
 export { CompanionPairSetup } from './companion/pair-setup.js';
