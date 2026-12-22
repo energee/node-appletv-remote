@@ -409,11 +409,26 @@ export class AirPlayPlaybackSession extends EventEmitter<{ close: [error?: Error
     if (this.seeking) throw new Error('Playback seek already in progress');
     this.seeking = true;
     try {
-      const { state, rate } = await this.getStatus();
+      const { state, rate, position: from } = await this.getStatus();
       if (state === 'idle' || this.pushedState === 'stopped') throw new Error('Playback item is not ready to seek');
+      this.pausedSeek = state === 'paused' && from !== undefined ? { from, target: time } : undefined;
       await this.sendSeek(this.itemId, time, state === 'playing' ? rate : undefined);
     } finally {
       this.seeking = false;
+    }
+  }
+
+  // tvOS can show the requested frame while paused, then resume from the pre-seek
+  // position on a remote Play. Only correct an observed rollback, once per seek.
+  private async checkResume(from: number, target: MediaTime): Promise<void> {
+    const seekId = this.seekId;
+    const generation = this.resumeGeneration;
+    const { position, state, rate } = await this.getStatus();
+    if (this.closed || this.seeking || seekId !== this.seekId || generation !== this.resumeGeneration || this.pushedState !== 'playing') return;
+    if (state !== 'playing' || position === undefined || !this.itemId) return;
+    // Allow one second of progress after Play. A third position may be another controller's seek.
+    if (Math.abs(position - from) <= 1 && Math.abs(position - target.value / target.timescale) > 1) {
+      await this.sendSeek(this.itemId, target, rate);
     }
   }
 
@@ -468,6 +483,7 @@ export class AirPlayPlaybackSession extends EventEmitter<{ close: [error?: Error
       this.fail(new Error(`Playback error ${error?.code ?? 'unknown'} (${error?.domain ?? 'unknown domain'})`));
     }
     else if (event.type === 'playbackState' && typeof event.name === 'string') {
+      if (event.name !== 'playing') this.resumeGeneration++;
       this.pushedState = event.name;
       if (event.name === 'stopped') { this.closeLocalFile(); queueMicrotask(() => this.emit('end')); }
       if (event.name === 'playing' || event.name === 'paused') {
