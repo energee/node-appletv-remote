@@ -4,6 +4,7 @@ Every `atv` command, its arguments, and how it picks a device. `atv --help` prin
 
 ```bash
 atv scan [--host <ip>]...           # also query each known host's mDNS endpoint directly
+atv wizard                        # guided discovery, missing-service pairing and verification
 atv pair                          # AirPlay pairing (enter the PIN shown on the TV)
 atv companion-pair                # Companion pairing, needed for Companion-only controls/apps/accounts
 
