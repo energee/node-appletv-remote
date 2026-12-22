@@ -1,5 +1,7 @@
 /** Loopback tests for RaopStream's AirPlay 2 realtime profile: sealed audio, resends, feedback, Session and teardown. */
 import { Readable } from 'node:stream';
+import { createSocket } from 'node:dgram';
+import { once } from 'node:events';
 import { setImmediate as turn, setTimeout as delay } from 'node:timers/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { airplay2Receiver, openSealed, until } from './airplay2-receiver.js';
@@ -48,6 +50,25 @@ const closed = (socket: import('node:dgram').Socket) => { try { socket.address()
 const endless = () => ({ async *[Symbol.asyncIterator]() { yield Buffer.alloc(1408); await new Promise(() => {}); } });
 
 describe('RaopStream AirPlay 2 realtime profile', () => {
+  it('advertises and uses configured bound ports with explicit version 2 and retained authentication', async () => {
+    const { receiver, stream } = await start({ timingFirst: true });
+    const control = createSocket('udp4'); const timing = createSocket('udp4');
+    control.bind(0, '127.0.0.1'); timing.bind(0, '127.0.0.1');
+    await Promise.all([once(control, 'listening'), once(timing, 'listening')]);
+    const controlPort = control.address().port; const timingPort = timing.address().port;
+    control.close(); timing.close();
+    await Promise.all([once(control, 'close'), once(timing, 'close')]);
+    controlledClock.now = 0; vi.spyOn(performance, 'now').mockImplementation(() => controlledClock.now!);
+    await stream.stream(Buffer.alloc(4), { protocolVersion: '2', controlPort, timingPort, credentials: receiver.credentials });
+    expect(receiver.setups()[0].timingPort).toBe(timingPort);
+    expect((receiver.setups()[1].streams as { controlPort: number }[])[0].controlPort).toBe(controlPort);
+    expect(receiver.state.timingAnswered).toBe(true);
+    expect(receiver.state.senderControlPort).toBe(controlPort);
+    expect(receiver.controlPackets.length).toBeGreaterThan(0);
+    expect(receiver.requests.filter(request => request.method === 'SETUP').every(request => request.encrypted)).toBe(true);
+    expect(stream.profile).toBe('airplay2');
+  });
+
   it('seals every packet with shk, reassembles the source plus silence tail, and resends sealed bytes', async () => {
     const { receiver, stream } = await start();
     const pcm = Buffer.alloc(1000 * 4); for (let i = 0; i < pcm.length; i++) pcm[i] = (i * 7 + 3) & 0xff;
