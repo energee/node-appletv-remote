@@ -517,7 +517,7 @@ loopback test is not evidence of audible hardware compatibility.
 Offline tooling checks (no hardware or playback):
 
 ```sh
-node --test scripts/verify-legacy-pin-audio.test.mjs
+npx vitest run scripts/verify-legacy-pin-audio.test.mjs
 ```
 
 Physical acceptance remains outstanding until an operator runs both authorized
