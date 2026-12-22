@@ -18,8 +18,7 @@ import { DeviceSession, KEY_OPERATIONS, supportsSessionOperation } from '../sess
 import type { ControlProtocol, SessionOperation, SessionCredentials } from '../session.js';
 import { DmapPairing } from '../dmap/pairing.js';
 import { RaopStream } from '../raop/stream.js';
-import { extractRaopMetadata } from '../raop/metadata.js';
-import { openRaopInput, type RaopInput } from './raop-input.js';
+import { openRaopInput, type RaopInput } from '../raop/input.js';
 import { featureRows } from './features.js';
 import { Bonjour, type Service } from 'bonjour-service';
 import { readFileSync, writeFileSync, existsSync, realpathSync } from 'node:fs';
@@ -633,8 +632,7 @@ async function cmdRaopStream(address: string, input: string, deviceSelector?: st
   try {
     // Start ffmpeg before discovery so a missing dependency cannot establish a playback session.
     source = await openRaopInput(input, cancellation.signal);
-    const extracted = source.metadataFile ? await extractRaopMetadata(source.metadataFile) : undefined;
-    const metadata = extracted && Object.keys(extracted.metadata).length ? extracted.metadata : undefined;
+    const metadata = source.metadata && Object.keys(source.metadata).length ? source.metadata : undefined;
     console.error(`Resolving _raop._tcp at ${address}...`);
     const discovery = findRaopService(address, cancellation.signal);
     const { port, txt } = source.failure
@@ -651,16 +649,16 @@ async function cmdRaopStream(address: string, input: string, deviceSelector?: st
       credentials = (await storage()).hap(record.key, 'airplay');
       if (!credentials) throw new Error(`No stored AirPlay credentials for "${deviceSelector}"`);
     }
-    console.error(`Streaming ${input} to ${address}:${port} (Ctrl+C to stop)...`);
+    console.error(`Streaming ${remote ? 'remote audio' : input} to ${address}:${port} (Ctrl+C to stop)...`);
     await sender.stream(source.source, {
       signal: cancellation.signal,
       ...(credentials === undefined ? {} : { credentials }),
       ...(metadata === undefined ? {} : { metadata }),
-      ...(extracted?.duration === undefined ? {} : { duration: extracted.duration }),
+      ...(source.duration === undefined ? {} : { duration: source.duration }),
     });
     console.log('Stream complete.');
   } finally {
-    source?.close();
+    await source?.close();
     process.removeListener('SIGINT', cancel);
   }
 }
