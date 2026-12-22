@@ -20,6 +20,7 @@ import { DmapPairing } from '../dmap/pairing.js';
 import { RaopStream } from '../raop/stream.js';
 import { openRaopInput, type RaopInput } from '../raop/input.js';
 import { featureRows } from './features.js';
+import { runWizard, terminalWizardIO } from './wizard.js';
 import { Bonjour, type Service } from 'bonjour-service';
 import { readFileSync, writeFileSync, existsSync, realpathSync } from 'node:fs';
 import { isIPv4 } from 'node:net';
@@ -143,6 +144,26 @@ function scanHosts(args: string[]): string[] {
   }
   parseTargets(hosts);
   return hosts;
+}
+
+/** Guided setup owns interruption without terminating before transport cleanup completes. */
+async function cmdWizard(): Promise<void> {
+  const controller = new AbortController();
+  const interrupt = () => controller.abort(new Error('Setup interrupted'));
+  process.on('SIGINT', interrupt);
+  try {
+    const result = await runWizard({
+      io: terminalWizardIO(interrupt), signal: controller.signal, storagePath: STORAGE_FILE, loadStore: storage,
+    });
+    if (result?.status === 'cancelled') process.exitCode = 130;
+    else if (result?.status === 'partial' || result?.status === 'failed') process.exitCode = 1;
+  } catch (error) {
+    if (!controller.signal.aborted) throw error;
+    console.log('Setup cancelled. Successful pairings were preserved.');
+    process.exitCode = 130;
+  } finally {
+    process.removeListener('SIGINT', interrupt);
+  }
 }
 
 /** `atv pair`: persist credentials under the carrier actually selected by discovery. */
@@ -667,6 +688,7 @@ async function cmdRaopStream(address: string, input: string, deviceSelector?: st
 function help(): void {
   console.log(`Usage:
   atv scan [--host <ip>]...         # find Apple TVs; query known mDNS hosts directly too
+  atv wizard                        Guided device and service setup (interactive terminal)
   atv pair | companion-pair
   atv command <key> [action] [device]  Send a routed key or Companion button (alias: cmd);
                                        action: singleTap (default), doubleTap, hold
@@ -1066,7 +1088,7 @@ async function mainJson(argv: string[]): Promise<void> {
       writer.write(jsonRecord('result', 'help', { schemaVersion: JSON_VERSION }));
       return;
     }
-    if (['pair', 'companion-pair', 'dmap-pair', 'dmap', 'remote', 'messages', 'keyboard', 'companion-test', 'raop-stream'].includes(command)) {
+    if (['wizard', 'pair', 'companion-pair', 'dmap-pair', 'dmap', 'remote', 'messages', 'keyboard', 'companion-test', 'raop-stream'].includes(command)) {
       throw new Error(`Unsupported in JSON mode: ${command}`);
     }
     if (command === 'watch') {
@@ -1290,6 +1312,10 @@ export async function main(argv: string[], jsonInternal = false, context?: JsonO
       break;
     }
     case 'scan': return cmdScan(scanHosts(args));
+    case 'wizard':
+      if (args.length) throw new Error('Usage: atv wizard');
+      if (jsonInternal) throw new Error('Unsupported in JSON mode: wizard');
+      return cmdWizard();
     case 'pair': case 'companion-pair':
       if (args.length) throw new Error(`Usage: atv ${cmd}`);
       if (jsonInternal) throw new Error(`Unsupported in JSON mode: ${cmd}`);

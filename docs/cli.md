@@ -4,6 +4,7 @@ Every `atv` command, its arguments, and how it picks a device. `atv --help` prin
 
 ```bash
 atv scan [--host <ip>]...           # also query each known host's mDNS endpoint directly
+atv wizard                        # guided discovery, missing-service pairing and verification
 atv pair                          # AirPlay pairing (enter the PIN shown on the TV)
 atv companion-pair                # Companion pairing, needed for Companion-only controls/apps/accounts
 
@@ -75,6 +76,34 @@ and later application/capability changes are outside its scope.
 `data.features`: a name-sorted array of `{ "name": "play", "availability": "unknown",
 "provider": "airplay" }`. Missing providers are explicitly `null`. Metadata, text/focus,
 touch, apps, accounts, power and routing appear alongside remote controls.
+## Guided setup
+
+Run `atv wizard` in an interactive terminal, select a numbered device, then approve
+each missing service with `y` (default `N` skips it). `q` cancels. The wizard shows
+advertised pairing/password policy and whether a service already has credentials.
+Existing credentials are verified without asking for another PIN or replacing them.
+
+For AirPlay, Companion and standalone MRP, enter the PIN displayed on the TV into
+the terminal; PIN input is hidden. For legacy DMAP, provide this computer's LAN IPv4
+address, then enter the wizard's displayed PIN on the TV. A receiver password is not
+a pairing PIN. Unknown advertisements are not proof that a service is pairable;
+unsupported or disabled services are skipped. Legacy RAOP PIN setup is supported
+only for the existing legacy receiver profile and is labeled `paired-unverified`;
+AirPlay 2 audio uses the separate AirPlay HAP credentials.
+
+Credentials are saved separately by protocol in `~/.atv-storage.json` (plaintext,
+owner-only permissions, not an OS keychain); the wizard prints the path before
+pairing. It summarizes verified, skipped, failed and cancelled services without
+printing stored secrets or raw transport errors. Successful services are saved as
+they finish, so a later failure or Ctrl+C preserves earlier pairings. Run the wizard
+again to verify completed services and finish missing ones. Failed existing
+credentials are preserved for explicit operator remediation, not silently replaced.
+
+Partial/failed setup exits 1, interruption exits 130, and successful completion exits
+0. Piped/non-TTY input and JSON mode are rejected before discovery/storage access;
+headless applications should use the library `setupDevice` API. The manual
+alternatives remain `atv pair`, `atv companion-pair` and
+`atv dmap-pair <local-ipv4>`.
 
 ## JSON Lines mode
 
