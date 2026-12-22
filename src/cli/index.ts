@@ -1244,6 +1244,7 @@ export async function main(argv: string[], jsonInternal = false, context?: JsonO
       } catch (error) { commandFailure(error, session); } finally { await session.close(); }
       return;
     }
+    case 'settings': return cmdSettings(args, jsonInternal);
     case 'command': case 'cmd': {
       const { action, rest } = splitAction(args, 1);
       argumentsFor(rest, 1, 'command <key> [action] [device]');
