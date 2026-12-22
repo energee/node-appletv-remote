@@ -46,6 +46,14 @@ beforeEach(() => {
 });
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); process.exitCode = undefined; });
 
+it('honors the selected store and never opens the default store when disabled', async () => {
+  await expect(main(['--no-storage', 'diagnostics', '--connect'])).rejects.toThrow('No configured store');
+  expect(FileStorage.prototype.load).not.toHaveBeenCalled();
+  expect(AppleTV.prototype.connect).not.toHaveBeenCalled();
+  await main(['--storage', '/private/selected.json', '--json', 'diagnostics']);
+  expect(vi.mocked(FileStorage.prototype.load).mock.instances).toMatchObject([{ path: '/private/selected.json' }]);
+});
+
 it('collects only local/discovery evidence without connection consent or writes', async () => {
   const report = await diagnose({ connect: false, operation: 'play', storageFile: '/private/store' });
   expect(report).toMatchObject({ redacted: true, consent: { connectionChecks: false }, discovery: { selected: true }, operation: { name: 'play', selectedProvider: null, availability: 'unknown' } });

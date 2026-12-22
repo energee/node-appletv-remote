@@ -230,6 +230,19 @@ describe('CLI operations', () => {
     await expect(run(['text', 'get'])).rejects.toThrow(/^Command is unsupported in JSON mode$/);
     expect(console.error).not.toHaveBeenCalledWith(expect.stringContaining('private field contents'));
   });
+  it('prints the offline catalog from help definitions', async () => {
+    await run(['commands']);
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining('atv text get [device]'));
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining('aliases: cmd'));
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining('atv shuffle <off|albums|songs> [device]'));
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining('atv repeat <off|track|all> [device]'));
+    expect(scan).not.toHaveBeenCalled();
+    expect(AppleTV.prototype.connectCompanion).not.toHaveBeenCalled();
+  });
+  it.each([['commands', 'extra'], ['text', 'unknown'], ['app', 'launch'], ['account', 'list', 'a', 'b']])('rejects catalog-inconsistent syntax %j offline', async (...args) => {
+    await expect(run(args)).rejects.toThrow('Usage:');
+    expect(scan).not.toHaveBeenCalled();
+  });
   it('shows help without a connection', async () => {
     await run(['--help']);
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining('seek'));

@@ -47,6 +47,30 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs(); process.exitCode = undefined; });
 
+it('lists stable nested command syntax offline without loading credentials or connecting', async () => {
+  input.airplay = false;
+  await main(['--json', 'commands']);
+  const data = records()[0].data;
+  expect(data).toMatchObject({ schemaVersion: 1, commands: expect.arrayContaining([
+    expect.objectContaining({ name: 'text', kind: 'group', subcommands: expect.arrayContaining([
+      expect.objectContaining({ name: 'get', arguments: [{ name: 'device', required: false, description: expect.any(String) }], protocols: ['companion'] }),
+    ]) }),
+    expect.objectContaining({ name: 'command', aliases: ['cmd'], actions: ['singleTap', 'doubleTap', 'hold'] }),
+    expect.objectContaining({ name: 'play-file', protocols: ['airplay'], chain: false }),
+    expect.objectContaining({ name: 'raop-stream', protocols: ['raop'], chain: false }),
+    expect.objectContaining({ name: 'artwork', arguments: expect.arrayContaining([expect.objectContaining({ name: '--width pixels' })]) }),
+    expect.objectContaining({ name: 'settings', subcommands: expect.arrayContaining([expect.objectContaining({ name: 'reset', chain: false })]) }),
+    expect.objectContaining({ name: 'app', subcommands: expect.arrayContaining([
+      expect.objectContaining({ name: 'launch', arguments: expect.arrayContaining([{ name: 'bundle-id-or-url', required: true }]) }),
+    ]) }),
+  ]) });
+  expect(scan).not.toHaveBeenCalled();
+  expect(AppleTV.prototype.connect).not.toHaveBeenCalled();
+  lines = [];
+  await main(['--json', 'commands']);
+  expect(records()[0].data).toEqual(data);
+});
+
 it('writes a typed empty scan result without human progress', async () => {
   vi.mocked(scan).mockResolvedValue([]);
   await main(['--json', 'scan']);
