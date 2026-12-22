@@ -49,6 +49,18 @@ describe('Discovery', () => {
     expect(device.port).toBe(7000);
   });
 
+  it('retains normalized AirPlay capabilities and versions without borrowing RAOP evidence', async () => {
+    bonjour.services = {
+      airplay: [{ name: 'TV', host: 'tv.local', addresses: ['192.0.2.10'], port: 7000,
+        txt: { MODEL: 'AppleTV6,2', OSVERS: '26.6', Features: '0x1,0x30042', SrcVers: '900.1' } }],
+      raop: [{ name: '112233445566@TV', host: 'tv.local', addresses: ['192.0.2.10'], port: 5000,
+        txt: { ft: '0x0', osvers: '1.0' } }],
+    };
+    expect((await scanned())[0].airplayTxt).toEqual({
+      model: 'AppleTV6,2', osvers: '26.6', features: '0x1,0x30042', srcvers: '900.1',
+    });
+  });
+
   it('retains scoped IPv6 addresses from targeted discovery', async () => {
     bonjour.services = {
       airplay: [{ name: 'Living Room', host: 'tv.local', addresses: ['fe80::1234%en0'], port: 7000, txt: { deviceid: 'AA:BB:CC:DD:EE:FF' } }],

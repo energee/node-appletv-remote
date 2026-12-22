@@ -91,6 +91,12 @@ failed pairing never reaches credential insertion.
 
 ## Discovery and transport selection
 
+`airplayTxt` retains the normalized `_airplay._tcp` capabilities/version record for
+session URL/file playback policy; it never borrows RAOP TXT fields. This is
+unauthenticated service evidence, not a compatibility guarantee. See
+[playback selection and hardware limits](audio-and-playback.md#modern-versus-legacy-urlfile-selection-experimental-174).
+Do not log full TXT records when collecting sanitized playback evidence.
+
 `DiscoveredDeviceInfo.port` remains the AirPlay port, and is **0 when AirPlay is absent**. `companionPort` and `mrpPort` are independent capabilities, not substitute AirPlay ports. `mrpEnabled` is false for Darwin build 19+ (tvOS 15+), where the legacy MRP advertisement no longer indicates a usable transport. Unknown builds retain legacy MRP eligibility.
 
 `AppleTV.connect()` and `startPairing()` preserve the AirPlay tunnel when advertised, otherwise select enabled standalone MRP. Companion-only devices use `connectCompanion()` and `startCompanionPairing()`; calling the MRP methods fails before opening a socket. Standalone credentials use the existing `Credentials` format but must be paired with the selected protocol; AirPlay pairing does not imply legacy MRP pairing. A returned PairSetup owns its open pairing carrier: always call `finish(pin)` or `destroy()`; abandoning it without either intentionally leaves pairing open. `PairSetup.clientId` is a public readonly controller pairing identifier (a random UUID per instance); it is sent in M5 and returned as `clientId` in the finished credentials.

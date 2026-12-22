@@ -9,6 +9,8 @@ import type { HAPCredentials } from './auth/types.js';
 import type { DiscoveredDeviceInfo } from './discovery.js';
 import { SessionStreaming, type SessionPlaybackOptions, type SessionFilePlaybackOptions, type SessionPcmOptions, type SessionPlayback, type SessionAudio, type SessionStream } from './session-streaming.js';
 import type { RaopMetadata, RaopPcmSource } from './raop/stream.js';
+import type { LegacyAirPlayCredentials } from './auth/legacy-pair-setup.js';
+import type { AirPlayPlaybackMode } from './playback-selection.js';
 
 export type ControlProtocol = 'airplay' | 'mrp' | 'companion' | 'dmap';
 /** Pairing carriers are deliberately separate, even when two use the same HAP key shape. */
@@ -19,6 +21,8 @@ export interface SessionCredentials {
   dmap?: string;
   /** RAOP-specific authentication; modern RAOP otherwise reuses this receiver's AirPlay HAP pairing. */
   raop?: { hap?: HAPCredentials; legacySeed?: Buffer; password?: string };
+  /** Explicit null opts in to password-free legacy HTTP; HAP keys are never converted or discarded. */
+  legacyAirplay?: LegacyAirPlayCredentials | null;
 }
 
 const MRP_OPERATIONS = [
@@ -65,6 +69,8 @@ export const KEY_OPERATIONS: Readonly<Record<Key, SessionOperation>> = {
 export interface SessionOptions {
   controller?: ControllerInfo;
   credentials: SessionCredentials;
+  /** URL/file protocol policy; per-playback mode overrides this setting. Defaults to conservative auto. */
+  playbackMode?: AirPlayPlaybackMode;
   /** Omitted: open every eligible transport with its own credentials. Explicit entries default to required. */
   transports?: Partial<Record<ControlProtocol, { required?: boolean }>>;
   /** Limit setup to providers selected for these operations; useful for one-shot consumers. */

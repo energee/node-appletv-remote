@@ -1,11 +1,12 @@
 /** Explicit legacy AirPlay URL playback over the HTTP /play and reverse-event protocol. */
 import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import type { Socket } from 'node:net';
 import { DOMParser } from '@xmldom/xmldom';
 import { connectSocket, hostForURL, parseHTTPMessage, type ParsedHTTP } from './connection.js';
 import { verifyLegacyPairing } from './auth/legacy-pair-verify.js';
 import type { LegacyAirPlayCredentials } from './auth/legacy-pair-setup.js';
-import type { AirPlayPlaybackStatus } from './airplay-playback.js';
+import { LocalFileServer, localMediaAddress, type AirPlayPlaybackStatus } from './airplay-playback.js';
 
 const MAX_MESSAGE_BYTES = 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 5000;
@@ -26,7 +27,7 @@ type Pending = { resolve: (message: ParsedHTTP) => void; reject: (error: Error) 
  * Explicit legacy HTTP playback, password-free or using caller-held LegacyPairSetup credentials.
  * Never falls back from modern playback. Physical legacy HTTP interoperability remains unverified.
  */
-export class LegacyAirPlayPlaybackSession {
+export class LegacyAirPlayPlaybackSession extends EventEmitter<{ close: [error?: Error] }> {
   private control?: Socket;
   private reverse?: Socket;
   private controlBuffer = Buffer.alloc(0);
@@ -41,14 +42,46 @@ export class LegacyAirPlayPlaybackSession {
   private started = false;
   private starting = false;
   private readonly sessionId = randomUUID();
+  private readonly fileAbort = new AbortController();
+  private localFile?: LocalFileServer;
+  private cleanup: Promise<void> = Promise.resolve();
+  private stopping?: Promise<void>;
 
   constructor(private readonly host: string, private readonly port: number, private readonly credentials?: LegacyAirPlayCredentials) {
+    super();
     if (!host || /[\s\r\n\0]/.test(host) || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Expected AirPlay host and valid port');
     if (credentials !== undefined && (typeof credentials !== 'object' || credentials === null
       || typeof credentials.clientId !== 'string' || !/^[0-9a-f]{16}$/i.test(credentials.clientId)
       || !Buffer.isBuffer(credentials.seed) || credentials.seed.length !== 32)) {
       throw new Error('Expected explicit legacy AirPlay credentials with a clientId and 32-byte seed');
     }
+  }
+
+  /** Serve one local snapshot using the same bounded listener as modern playback. */
+  async playFile(path: string, position = 0, options: LegacyAirPlayPlaybackOptions & { address?: string } = {}): Promise<void> {
+    if (this.closed || this.started || this.starting) throw new Error('Legacy AirPlay playback session is one-shot');
+    startFraction(position, options.duration);
+    this.starting = true;
+    try {
+      const address = await localMediaAddress(this.host, this.port, options.address, this.fileAbort.signal);
+      this.localFile = await LocalFileServer.open(path, address, error => this.fail(error), this.fileAbort.signal);
+      this.starting = false;
+      await this.playUrl(this.localFile.url, position, options);
+    } catch (error) {
+      this.fail(error instanceof Error ? error : new Error('Local playback failed'));
+      await this.close();
+      throw error;
+    } finally { this.starting = false; }
+  }
+
+  /** Request legacy HTTP stop, then close both sockets; never retries on another protocol. */
+  stop(): Promise<void> {
+    this.stopping ??= (async () => {
+      try {
+        if (this.started && !this.closed) await this.request('POST', '/stop');
+      } finally { await this.close(); }
+    })();
+    return this.stopping;
   }
 
   /** Queue one URL; seconds convert to a relative start only with known duration. HTTP acceptance is not startup. */
@@ -79,9 +112,14 @@ export class LegacyAirPlayPlaybackSession {
   }
 
   /** Release local resources and reject waiters; no receiver /stop command is sent. */
-  close(): void {
+  close(): Promise<void> {
+    if (this.closed) return this.cleanup;
     this.closed = true;
+    const failure = this.failure;
     this.failure ??= new Error('Legacy AirPlay playback session closed');
+    this.fileAbort.abort(this.failure);
+    this.cleanup = this.localFile?.close() ?? this.cleanup;
+    this.localFile = undefined;
     if (this.pending) {
       clearTimeout(this.pending.timer);
       this.pending.reject(this.failure);
@@ -96,6 +134,8 @@ export class LegacyAirPlayPlaybackSession {
     this.reverse = undefined;
     this.controlBuffer = Buffer.alloc(0);
     this.reverseBuffer = Buffer.alloc(0);
+    this.emit('close', failure);
+    return this.cleanup;
   }
 
   private async ensureConnected(): Promise<void> {

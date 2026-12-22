@@ -21,7 +21,7 @@ const credentials = {
 };
 afterEach(() => { vi.restoreAllMocks(); dns.pending = undefined; });
 
-it('session close cancels a pending route lookup without waiting for DNS or opening a late file', async () => {
+it.each(['modern', 'legacy'] as const)('session close cancels a pending %s route lookup without opening a late file', async mode => {
   let finishLookup!: (value: { address: string; family: number }) => void;
   dns.pending = new Promise(resolve => { finishLookup = resolve; });
   const open = vi.spyOn(fs, 'open');
@@ -29,7 +29,9 @@ it('session close cancels a pending route lookup without waiting for DNS or open
     name: 'Synthetic', address: 'receiver.test', port: 1, model: 'AppleTV6,2', deviceId: 'test',
     airplayTxt: { osvers: '26.6', features: '0x1,0x30042' },
   };
-  const session = new DeviceSession(device, { credentials: { airplay: credentials }, transports: {} });
+  const session = new DeviceSession(device, {
+    credentials: { airplay: credentials, legacyAirplay: null }, transports: {}, playbackMode: mode,
+  });
   await session.connect();
   const pending = session.playFile('/unused/file');
   const rejected = expect(pending).rejects.toThrow('closed');
@@ -77,7 +79,7 @@ it('session close waits for canceled snapshot cleanup before relinquishing owner
   });
   const session = new DeviceSession({
     name: 'Synthetic', address: '127.0.0.1', port: 1, model: 'AppleTV6,2', deviceId: 'test',
-  }, { credentials: { airplay: credentials }, transports: {} });
+  }, { credentials: { airplay: credentials }, transports: {}, playbackMode: 'modern' });
   await session.connect();
   const pending = session.playFile(path, 0, { address: '127.0.0.1' });
   const rejected = expect(pending).rejects.toThrow();

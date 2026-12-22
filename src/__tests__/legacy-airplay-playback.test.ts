@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { createCipheriv, createDecipheriv, createHash, createPublicKey, diffieHellman, generateKeyPairSync, verify, type Decipheriv } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createServer, type Socket } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LegacyAirPlayPlaybackSession } from '../legacy-airplay-playback.js';
@@ -135,6 +138,7 @@ class Receiver extends EventEmitter {
       else this.reply(socket, this.options.status ?? STATUS);
       return;
     }
+    if (line === 'POST /stop HTTP/1.1') { this.reply(socket); return; }
     if (line === 'POST /play HTTP/1.1') {
       if (this.options.hold === 'play') return;
       this.reply(socket, Buffer.alloc(0), this.options.rejectPlay ? 401 : 200);
@@ -164,6 +168,46 @@ function session(receiver: Receiver, credentials?: LegacyAirPlayCredentials): Le
 }
 
 describe('LegacyAirPlayPlaybackSession', () => {
+  it('serves a bounded local snapshot, preserves relative starts and releases it on explicit HTTP stop', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'legacy-playback-test-'));
+    try {
+      const path = join(directory, 'media.mp4');
+      await writeFile(path, Buffer.from('0123456789'));
+      const receiver = await peer();
+      const playback = session(receiver);
+      await playback.playFile(path, 5, { address: '127.0.0.1', duration: 20 });
+      const body = receiver.requests.find(request => request.line === 'POST /play HTTP/1.1')!.body.toString();
+      expect(body).toContain('Start-Position: 0.25');
+      const url = /^Content-Location: (.+)\r$/m.exec(body)![1];
+      const response = await fetch(url, { headers: { Range: 'bytes=2-5' } });
+      expect(response.status).toBe(206);
+      expect(await response.text()).toBe('2345');
+      await Promise.all([playback.stop(), playback.stop()]);
+      await playback.stop();
+      await receiver.drained();
+      expect(receiver.requests.filter(request => request.line === 'POST /stop HTTP/1.1')).toHaveLength(1);
+      await expect(fetch(url)).rejects.toThrow();
+    } finally { await rm(directory, { recursive: true, force: true }); }
+  });
+
+  it('releases its local server when closed during legacy HTTP acceptance', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'legacy-playback-cancel-'));
+    try {
+      const path = join(directory, 'media.mp4');
+      await writeFile(path, Buffer.alloc(16));
+      const receiver = await peer({ hold: 'play' });
+      const playback = session(receiver);
+      const pending = playback.playFile(path, 0, { address: '127.0.0.1' });
+      const rejected = expect(pending).rejects.toThrow('closed');
+      const request = await receiver.waitFor(request => request.line === 'POST /play HTTP/1.1');
+      const url = /^Content-Location: (.+)\r$/m.exec(request.body.toString())![1];
+      playback.close();
+      await rejected;
+      await receiver.drained();
+      await expect(fetch(url)).rejects.toThrow();
+    } finally { await rm(directory, { recursive: true, force: true }); }
+  });
+
   it('plays a relative start position and reads XML status on the linked control session', async () => {
     const receiver = await peer();
     const playback = session(receiver);
