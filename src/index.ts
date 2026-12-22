@@ -74,6 +74,9 @@ export { wavPcm } from './raop/wav.js';
 /** Extract finite local-file tags, bounded embedded JPEG artwork, and duration for RAOP options. */
 export { extractRaopMetadata } from './raop/metadata.js';
 export type { ExtractedRaopMetadata } from './raop/metadata.js';
+/** Owned finite local-file and HTTP(S) audio adapters, with optional external FFmpeg decoding. */
+export { openRaopInput, streamRaopInput } from './raop/input.js';
+export type { RaopInput, RaopInputOptions } from './raop/input.js';
 /** Legacy AirPlay PIN pair-setup for RAOP receivers; yields the clientId and secret 32-byte seed used as `legacySeed`. */
 export { LegacyPairSetup } from './auth/legacy-pair-setup.js';
 export type { LegacyAirPlayCredentials } from './auth/legacy-pair-setup.js';

@@ -167,7 +167,8 @@ API with finite input adapters: PIN-less legacy receivers need no selector; AirP
 requires `--device <paired-selector>` for existing AirPlay HAP credentials. That option
 rejects a legacy advertisement rather than ignoring the requested authentication.
 There is no credential matching by IP, automatic pairing or second credential store.
-An installed `ffmpeg` decodes/resamples other files and HTTP(S) URLs outside `RaopStream`.
+The public `openRaopInput` and `streamRaopInput` adapters decode/resample other files and
+HTTP(S) audio outside `RaopStream` using an installed `ffmpeg`.
 Tag-readable finite local files, including MP3, FLAC and well-formed WAV, provide
 metadata/artwork/duration before streaming. Raw PCM, remote inputs and malformed WAV
 conversion paths do not invoke local-file tag parsing.
@@ -383,9 +384,54 @@ as a `RaopPcmSource` (Buffers of at most 65,536 bytes). Only PCM16 (format 1) st
 chunk before `fmt `, or a file that ends before the declared data length throws an
 `Invalid WAV` error. Other chunks (such as `LIST`) are skipped, honoring odd-size pad
 bytes, and nothing after `data` is read. The Readable is destroyed when iteration
-ends. Other formats need converting first (for example with ffmpeg); this library
-does not transcode. The `atv raop-stream` CLI performs that conversion for finite local files,
-incompatible WAV files, and HTTP(S) URLs when `ffmpeg` is installed; see [the CLI reference](cli.md).
+ends. Other formats need the finite adapters below (or an external converter).
+The `atv raop-stream` CLI uses the same adapters; see [the CLI reference](cli.md).
+
+### Finite audio adapters
+
+```ts
+import { streamRaopInput, openRaopInput } from 'node-appletv-remote';
+
+await streamRaopInput(sender, 'track.flac', {
+  signal: cancellation.signal,
+  metadata: { title: 'Explicit title' }, // wins over local-file tags
+  duration: 0, // explicit values, including zero, win over extracted duration
+});
+
+// For source inspection or custom receiver orchestration:
+const input = await openRaopInput('https://example.net/track.wav', {
+  signal: cancellation.signal,
+});
+try {
+  await sender.stream(input.source, {
+    metadata: input.metadata, duration: input.duration, signal: cancellation.signal,
+  });
+} finally {
+  await input.close();
+}
+```
+
+Local `.pcm` is raw PCM16LE stereo 44.1 kHz. Compatible local WAV and HTTP WAV with a
+compatible `fmt ` within the first 64 KiB need no decoder. Other WAV, MP3, FLAC, and
+HTTP(S) encoded audio require `ffmpeg` on PATH; missing decoder support is reported
+before receiver setup. Use `pcm:https://…` only for HTTP raw PCM with that exact format.
+Malformed WAV may be rejected by the decoder; truncated PCM ends with a partial-frame
+error. Remote inputs do not invent tags or duration. Local tags/artwork reuse
+`extractRaopMetadata`; explicit metadata fields and duration take precedence.
+
+An adapter owns its HTTP request, file streams, and decoder, not the receiver. It is
+one-shot. Always `await input.close()` in `finally`, even if receiver validation fails
+before iteration; `streamRaopInput` does this automatically and interrupts receiver
+setup on asynchronous source failure. Abort interrupts reads and decoding. Close
+is idempotent, destroys streams, sends SIGTERM to an active decoder, and escalates
+to SIGKILL after one second if necessary, awaiting child exit. Finite input ends
+normally at EOF; this is not an Internet-radio API and ICY input is rejected.
+
+PCM chunks are at most 64 KiB, the HTTP/decoder pipeline uses stream backpressure,
+and decoder diagnostics retain at most 8 KiB. Remote URLs are never passed to FFmpeg;
+HTTP errors and decoder URL diagnostics do not expose URL credentials or query secrets.
+Local-file metadata extraction is not cancellable mid-parser call, but abort is checked
+before returning ownership. No physical-receiver verification was performed for these adapters.
 
 ```typescript
 import { createReadStream } from 'node:fs';
