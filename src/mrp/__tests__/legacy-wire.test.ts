@@ -54,7 +54,12 @@ it('verifies legacy credentials then sends encrypted MRP over an IPv6 endpoint',
       if (readKey) payload = decryptChaCha20(readKey, generateNonce(counter++), payload.subarray(0, -16), payload.subarray(-16), Buffer.alloc(0));
       const message = await MRPMessage.decode(payload);
       types.push(message.type as number);
-      if (message.type === MessageType.DeviceInfo) respond(await MRPMessage.deviceInfo({ uniqueIdentifier: 'server', name: 'Peer' }));
+      if (message.type === MessageType.DeviceInfo) {
+        expect(message['.deviceInfoMessage']).toMatchObject({
+          uniqueIdentifier: 'client', name: 'Desk', localizedModelName: 'Tablet', systemBuildVersion: 'A123',
+        });
+        respond(await MRPMessage.deviceInfo({ uniqueIdentifier: 'server', name: 'Peer' }));
+      }
       if (message.type === MessageType.CryptoPairing) {
         const data = tlvDecode(Buffer.from((message['.cryptoPairingMessage'] as { pairingData: Buffer }).pairingData));
         if (data[TlvTag.SeqNo]![0] === 1) {
@@ -82,7 +87,8 @@ it('verifies legacy credentials then sends encrypted MRP over an IPv6 endpoint',
     })().catch((error) => cb(error));
   };
   const connect = vi.spyOn(transport, 'connectSocket').mockResolvedValue(socket as unknown as Socket);
-  const atv = new AppleTV({ name: 'Legacy', address: 'fd00::1', mrpAddress: 'fd00::2', mrpPort: 49152, port: 0, deviceId: 'id', model: 'AppleTV' });
+  const atv = new AppleTV({ name: 'Legacy', address: 'fd00::1', mrpAddress: 'fd00::2', mrpPort: 49152, port: 0, deviceId: 'id', model: 'AppleTV' },
+    { name: 'Desk', model: 'Tablet', osBuildVersion: 'A123' });
   const incoming: number[] = [];
   atv.on('message', (message: { type: number }) => incoming.push(message.type));
   await atv.connect(credentials);

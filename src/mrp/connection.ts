@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { MRPMessage, MessageType, PLAYER_STATE_FIELDS } from './messages.js';
 import type { HAPCredentials } from '../auth/types.js';
+import { controllerInfo, type ControllerInfo } from '../controller.js';
 
 /** Sanitized issue #10 trace. Identifiers are opaque, connection-local tokens, never raw device/media IDs. */
 export interface MRPDiagnostic {
@@ -64,7 +65,21 @@ export abstract class MRPConnection extends EventEmitter {
     reject: (err: Error) => void;
     resolve: (msg: Record<string, unknown>) => void;
   }> = [];
-  constructor(protected credentials: HAPCredentials, protected settleMs = 0) { super(); }
+  protected readonly controller: ControllerInfo;
+
+  constructor(protected credentials: HAPCredentials, protected settleMs = 0, controller?: ControllerInfo) {
+    super();
+    this.controller = controllerInfo(controller);
+  }
+
+  protected deviceInfoMessage(uniqueIdentifier: string): Promise<Buffer> {
+    return MRPMessage.deviceInfo({
+      uniqueIdentifier,
+      name: this.controller.name ?? 'Node ATV Remote',
+      localizedModelName: this.controller.model,
+      systemBuildVersion: this.controller.osBuildVersion,
+    });
+  }
   protected log(_message: string): void {}
   protected async authenticateMRP(): Promise<void> {}
   abstract connect(): Promise<void>;
@@ -80,10 +95,7 @@ export abstract class MRPConnection extends EventEmitter {
     this.log('sending DeviceInfo...');
 
     // 1. DeviceInfo must be the first message
-    const deviceInfo = await MRPMessage.deviceInfo({
-      uniqueIdentifier: this.credentials.clientId,
-      name: 'Node ATV Remote',
-    });
+    const deviceInfo = await this.deviceInfoMessage(this.credentials.clientId);
     // DeviceInfo can be unsolicited/identifierless; install its type waiter before writing.
     const response = this.waitForMRPMessage(MessageType.DeviceInfo, 5000);
     await this.diagnoseSend(deviceInfo);

@@ -39,7 +39,8 @@ const ports = { timing: 50001, control: 50002 };
 describe('setupAirPlay2Audio', () => {
   it('verifies, encrypts RTSP, opens the event channel and sends both SETUP bodies', async () => {
     const { receiver, client } = await connect();
-    const result = await setupAirPlay2Audio(client, '127.0.0.1', receiver.credentials, 1234567, ports, new AbortController().signal);
+    const controller = { name: 'hasOwnProperty', model: 'Tablet', osVersion: '1.0', osBuildVersion: 'A123', osName: 'Test OS' };
+    const result = await setupAirPlay2Audio(client, '127.0.0.1', receiver.credentials, 1234567, ports, new AbortController().signal, controller);
     cleanups.push(() => { result.events.destroy(); });
 
     const verify = receiver.requests.filter(request => request.uri === '/pair-verify');
@@ -58,7 +59,7 @@ describe('setupAirPlay2Audio', () => {
     // Neither SETUP uses the legacy Transport negotiation.
     expect(setupRequests.every(request => request.headers.transport === undefined)).toBe(true);
     const [base, stream] = receiver.setups();
-    expect(base).toMatchObject({ timingProtocol: 'NTP', timingPort: ports.timing });
+    expect(base).toMatchObject({ ...controller, timingProtocol: 'NTP', timingPort: ports.timing });
     expect(base.streams).toBeUndefined();
     const description = (stream.streams as Record<string, unknown>[])[0];
     expect(description).toMatchObject({
