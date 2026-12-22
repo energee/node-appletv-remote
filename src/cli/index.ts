@@ -18,8 +18,7 @@ import { DeviceSession, KEY_OPERATIONS, supportsSessionOperation } from '../sess
 import type { ControlProtocol, SessionOperation, SessionCredentials } from '../session.js';
 import { DmapPairing } from '../dmap/pairing.js';
 import { RaopStream } from '../raop/stream.js';
-import { extractRaopMetadata } from '../raop/metadata.js';
-import { openRaopInput, type RaopInput } from './raop-input.js';
+import { openRaopInput, type RaopInput } from '../raop/input.js';
 import { featureRows } from './features.js';
 import { Bonjour, type Service } from 'bonjour-service';
 import { readFileSync, writeFileSync, existsSync, realpathSync } from 'node:fs';
