@@ -1,7 +1,11 @@
 /** Loopback wire tests for authenticated AirPlay 2 URL playback; no device or stored keys. */
 import { describe, it, expect, vi } from 'vitest';
+import type * as ChildProcessModule from 'node:child_process';
 import { createServer, type Socket } from 'node:net';
 import { createSocket } from 'node:dgram';
+import { EventEmitter, once } from 'node:events';
+import { existsSync } from 'node:fs';
+import { PassThrough } from 'node:stream';
 import { generateKeyPairSync, diffieHellman, createPublicKey, sign, verify, type KeyObject } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { promises as fs } from 'node:fs';
@@ -15,6 +19,12 @@ import { encryptChaCha20, decryptChaCha20, hkdfSha512 } from '../util/crypto.js'
 import { HAPSession } from '../util/hap-session.js';
 import { parseHTTPMessage } from '../connection.js';
 import { mediaArguments, runMediaPlayback } from '../cli/airplay-media.js';
+
+const remuxSpawn = vi.hoisted(() => vi.fn());
+vi.mock('node:child_process', async importOriginal => ({
+  ...await importOriginal<typeof ChildProcessModule>(),
+  spawn: remuxSpawn,
+}));
 
 const raw = (key: KeyObject) => Buffer.from(key.export({ format: 'der', type: 'spki' }).subarray(-32));
 /**
@@ -296,6 +306,94 @@ describe('AirPlay URL playback', () => {
       expect(fake.requests).toEqual([]);
     } finally { playback.close(); await fake.close(); }
   });
+  it.each([-1, NaN, Infinity, Number.MAX_SAFE_INTEGER])('rejects invalid local position %s before preparing media', async position => {
+    const playback = new Playback('127.0.0.1', 7000, {} as api.HAPCredentials);
+    try {
+      await expect(playback.playFile('/not-a-file.mp4', position, { address: '127.0.0.1' })).rejects.toThrow(/Position/);
+    } finally { playback.close(); }
+  });
+
+  it.each(['', 'auto', null])('rejects invalid local delivery %s before preparing media', async delivery => {
+    const playback = new Playback('127.0.0.1', 7000, {} as api.HAPCredentials);
+    try {
+      // Exercise invalid options supplied by JavaScript callers.
+      const options = { address: '127.0.0.1', delivery } as unknown as api.AirPlayFilePlaybackOptions;
+      await expect(playback.playFile('/not-a-file.mp4', 0, options)).rejects.toThrow(/delivery/);
+    } finally { playback.close(); }
+  });
+
+  it.each([['movie.MP4', undefined], ['movie.bin', 'hls']] as const)(
+    'serves %s as HLS until receiver completion (delivery: %s)', async (name, delivery) => {
+      const directory = await mkdtemp(join(tmpdir(), 'atv-playback-hls-'));
+      const file = join(directory, name);
+      const fake = await receiver({ info: { readyToPlay: false } });
+      const playback = new Playback('127.0.0.1', fake.port, fake.credentials);
+      const playlist = '#EXTM3U\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:1,\nsegment-000000.m4s\n#EXT-X-ENDLIST\n';
+      let output = '';
+      remuxSpawn.mockImplementationOnce((_command: string, _args: string[], options: { cwd: string }) => {
+        output = options.cwd;
+        const child = Object.assign(new EventEmitter(), { stderr: new PassThrough() });
+        void Promise.all([
+          writeFile(join(output, 'index.m3u8'), playlist),
+          writeFile(join(output, 'init.mp4'), 'initialization'),
+          writeFile(join(output, 'segment-000000.m4s'), 'video'),
+        ]).then(() => child.emit('close', 0, null));
+        return child;
+      });
+      try {
+        await writeFile(file, 'input MP4');
+        await playback.playFile(file, 1.5, { address: '127.0.0.1', delivery });
+        const item = fake.commands[0].item as Record<string, unknown>;
+        const url = String(item['Content-Location']);
+        expect(item['Start-Position']).toEqual({ value: 1500, timescale: 1000, flags: 1, epoch: 0 });
+        expect(await (await fetch(url)).text()).toBe(playlist);
+        expect(await (await fetch(new URL('segment-000000.m4s', url))).text()).toBe('video');
+        expect((await fetch(new URL('source.mp4', url))).status).toBe(404);
+        expect(existsSync(join(output, 'source.mp4'))).toBe(false);
+        expect(await playback.getStatus()).toEqual({ state: 'idle' });
+        expect((await fetch(url, { method: 'HEAD' })).status).toBe(200);
+        fake.push({ type: 'playbackState', name: 'stopped' });
+        await vi.waitFor(() => expect(playback.state).toBe('stopped'), { interval: 5 });
+        await expect(fetch(url)).rejects.toThrow();
+        await vi.waitFor(() => expect(existsSync(output)).toBe(false), { interval: 5 });
+      } finally {
+        playback.close(); await fake.close(); await rm(directory, { recursive: true, force: true });
+        remuxSpawn.mockReset();
+      }
+    },
+  );
+
+  it('cancels a preparing HLS session without connecting to the receiver', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'atv-playback-hls-abort-'));
+    const file = join(directory, 'movie.mp4');
+    const fake = await receiver();
+    const playback = new Playback('127.0.0.1', fake.port, fake.credentials);
+    const child = Object.assign(new EventEmitter(), {
+      stderr: new PassThrough(),
+      kill: vi.fn((signal: string) => { queueMicrotask(() => child.emit('close', null, signal)); return true; }),
+    });
+    let output = '';
+    remuxSpawn.mockImplementationOnce((_command: string, _args: string[], options: { cwd: string }) => {
+      output = options.cwd;
+      queueMicrotask(() => child.emit('spawn'));
+      return child;
+    });
+    try {
+      await writeFile(file, 'input MP4');
+      const pending = playback.playFile(file, 0, { address: '127.0.0.1' });
+      const rejected = expect(pending).rejects.toThrow(/closed/);
+      await once(child, 'spawn');
+      playback.close();
+      await rejected;
+      expect(child.kill).toHaveBeenCalledWith('SIGTERM');
+      expect(fake.requests).toEqual([]);
+      expect(existsSync(output)).toBe(false);
+    } finally {
+      playback.close(); await fake.close(); await rm(directory, { recursive: true, force: true });
+      remuxSpawn.mockReset();
+    }
+  });
+
   it('closes the temporary local-file listener when playback never starts', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'atv-startup-timeout-'));
     const file = join(directory, 'media.bin');
@@ -470,7 +568,7 @@ describe('AirPlay URL playback', () => {
   });
   it('owns the CLI file server through range fetches and closes it on interruption', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'atv-cli-local-media-'));
-    const path = join(directory, 'a movie with spaces.mp4');
+    const path = join(directory, 'a movie with spaces.bin');
     const fake = await receiver();
     const playback = new Playback('127.0.0.1', fake.port, fake.credentials);
     const controller = new AbortController();
@@ -498,14 +596,14 @@ describe('AirPlay URL playback', () => {
     }
   });
 
-  it('serves one opaque local file with exact GET, HEAD, and single-range semantics until explicit close', async () => {
+  it('serves a direct MP4 with exact GET, HEAD, and single-range semantics until explicit close', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'atv-local-media-'));
-    const file = join(directory, 'media.bin');
+    const file = join(directory, 'media.mp4');
     const fake = await receiver({ info: { readyToPlay: false, item: { uuid: 'ITEM' } } });
     const playback = new Playback('127.0.0.1', fake.port, fake.credentials);
     try {
       await writeFile(file, 'abcdef');
-      await playback.playFile(file, 1.5, { address: '127.0.0.1' });
+      await playback.playFile(file, 1.5, { address: '127.0.0.1', delivery: 'direct' });
       const url = String((fake.commands[0].item as Record<string, unknown>)['Content-Location']);
       expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/[A-Za-z0-9_-]{43}$/);
       expect((fake.commands[0].item as Record<string, unknown>)['Start-Position']).toEqual({ value: 1500, timescale: 1000, flags: 1, epoch: 0 });
