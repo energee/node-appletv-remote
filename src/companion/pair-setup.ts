@@ -25,6 +25,7 @@ import type { HAPCredentials } from '../auth/types.js';
  */
 export class CompanionPairSetup {
   private socket: Socket | undefined;
+  private setupAbort = new AbortController();
   /** Set when the TV closes the session; tvOS does so ~35 s after showing the PIN. */
   private ended = false;
   private buffer: Buffer = Buffer.alloc(0);
@@ -42,7 +43,7 @@ export class CompanionPairSetup {
   /** Queued frames that arrived before anyone was waiting for them. */
   private frameQueue: Frame[] = [];
   /** Waiters for the next frame, served in FIFO order regardless of frame type. */
-  private pendingFrameResolvers: Array<(frame: Frame) => void> = [];
+  private pendingFrameResolvers: Array<(frame?: Frame) => void> = [];
 
   constructor(
     private host: string,
@@ -76,9 +77,11 @@ export class CompanionPairSetup {
 
   /** Connect the socket (Nagle off, 5 s timeout) and feed incoming data to the frame parser. */
   private async openSocket(): Promise<void> {
-    this.socket = await connectSocket(this.host, this.port);
-    this.socket.on('error', () => {}); // Post-connect errors surface as reply timeouts.
-    this.socket.on('close', () => { this.ended = true; });
+    const socket = await connectSocket(this.host, this.port, 5000, this.setupAbort.signal);
+    if (this.ended) { socket.destroy(); throw new Error('Companion pairing was closed during setup'); }
+    this.socket = socket;
+    this.socket.on('error', () => {}); // Socket close rejects active exchanges.
+    this.socket.on('close', () => this.destroy());
     this.socket.on('data', (data: Buffer) => {
       this.buffer = Buffer.concat([this.buffer, data]);
       this.processFrames();
@@ -262,8 +265,12 @@ export class CompanionPairSetup {
 
   /** Close the socket. Safe to call more than once. */
   destroy(): void {
+    this.ended = true;
+    this.setupAbort.abort();
     this.socket?.destroy();
     this.socket = undefined;
+    for (const resolve of this.pendingFrameResolvers.splice(0)) resolve();
+    this.frameQueue = [];
   }
 
   /** Frame and write a payload; a no-op once the socket is gone. */
@@ -274,14 +281,16 @@ export class CompanionPairSetup {
 
   /** Resolve with the next frame of any type, taking from the queue first. */
   private waitForAnyFrame(timeoutMs = 10000): Promise<Frame> {
+    if (this.ended) return Promise.reject(new Error('Companion pairing connection closed'));
     if (this.frameQueue.length > 0) {
       return Promise.resolve(this.frameQueue.shift()!);
     }
 
     return new Promise((resolve, reject) => {
-      const onFrame = (frame: Frame): void => {
+      const onFrame = (frame?: Frame): void => {
         clearTimeout(timer);
-        resolve(frame);
+        if (frame) resolve(frame);
+        else reject(new Error('Companion pairing connection closed'));
       };
 
       const timer = setTimeout(() => {

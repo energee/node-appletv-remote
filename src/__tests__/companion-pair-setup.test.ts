@@ -28,6 +28,27 @@ it('fails at once with a clear error when the TV ended the session before the PI
   await expect(pairing.finish('1234')).rejects.toThrow(/PIN expired/);
 }, 2000);
 
+it('cancels an in-flight pairing exchange without leaving a response timer or socket', async () => {
+  let received!: () => void;
+  const request = new Promise<void>(resolve => { received = resolve; });
+  let closed!: () => void;
+  const disconnect = new Promise<void>(resolve => { closed = resolve; });
+  server = createServer(socket => {
+    socket.once('data', received);
+    socket.once('close', closed);
+  });
+  await new Promise<void>(resolve => server!.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('Expected TCP address');
+  const pairing = new CompanionPairSetup('127.0.0.1', address.port);
+  const start = pairing.start();
+  const rejected = expect(start).rejects.toThrow('closed');
+  await request;
+  pairing.destroy();
+  await rejected;
+  await disconnect;
+}, 2000);
+
 it.each([
   ['in its own segment', false],
   ['in the same segment as M2', true],
