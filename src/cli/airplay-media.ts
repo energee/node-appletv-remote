@@ -104,7 +104,26 @@ export async function runMediaPlayback(
     while (true) {
       controller.signal.throwIfAborted();
       observePlayback(session.state);
-      const status = session.state === 'stopped' ? undefined : await wait(session.getStatus());
+      let status: AirPlayPlaybackStatus | undefined;
+      if (session.state !== 'stopped') {
+        const active = session;
+        let polling: NodeJS.Timeout | undefined;
+        const stopped = new Promise<undefined>((resolve, reject) => {
+          polling = setInterval(() => {
+            try {
+              observePlayback(active.state);
+              if (active.state === 'stopped') resolve(undefined);
+            } catch (error) {
+              reject(error);
+            }
+          }, 500);
+        });
+        try {
+          status = await wait(Promise.race([session.getStatus(), stopped]));
+        } finally {
+          clearInterval(polling);
+        }
+      }
       controller.signal.throwIfAborted();
       observePlayback(status?.state);
       observePlayback(session.state);

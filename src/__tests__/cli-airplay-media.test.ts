@@ -92,6 +92,39 @@ it('finishes a pushed stop without requesting another status reply', async () =>
   expect(playback.close).toHaveBeenCalledOnce();
 });
 
+it('observes pushed playback and stop while a status request is unanswered', async () => {
+  const playback = session();
+  vi.mocked(playback.getStatus).mockReturnValue(new Promise(() => {}));
+  const report = vi.fn();
+  const pending = runMediaPlayback(args(), async () => playback, report);
+  await vi.advanceTimersByTimeAsync(0);
+  Object.assign(playback, { state: 'playing' });
+  await vi.advanceTimersByTimeAsync(500);
+  expect(report.mock.calls).toEqual([['accepted'], ['playing']]);
+  // Playback was confirmed by the push, so the startup deadline must no longer apply.
+  await vi.advanceTimersByTimeAsync(15000);
+  Object.assign(playback, { state: 'stopped' });
+  await vi.advanceTimersByTimeAsync(500);
+  expect(await pending).toEqual({ accepted: true, observedPlayback: true, reason: 'completed' });
+  expect(playback.getStatus).toHaveBeenCalledOnce();
+  expect(playback.close).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('closes playback if reporting a pushed state fails during an unanswered status request', async () => {
+  const playback = session();
+  vi.mocked(playback.getStatus).mockReturnValue(new Promise(() => {}));
+  const pending = runMediaPlayback(args(), async () => playback, phase => {
+    if (phase === 'playing') throw new Error('output closed');
+  }).catch(error => error);
+  await vi.advanceTimersByTimeAsync(0);
+  Object.assign(playback, { state: 'playing' });
+  await vi.advanceTimersByTimeAsync(500);
+  expect(await pending).toMatchObject({ code: 'playback_failed', accepted: true, observedPlayback: true });
+  expect(playback.close).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it('cleans up a disconnected receiver after observed playback', async () => {
   const playback = session();
   vi.mocked(playback.getStatus).mockResolvedValueOnce({ state: 'playing' }).mockRejectedValue(new Error('connection closed'));
