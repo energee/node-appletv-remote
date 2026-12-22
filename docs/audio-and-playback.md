@@ -311,8 +311,7 @@ for receiver buffering), and does not continue or leave the receiver stuck after
 either run. Check for a new pairing in the receiver/Home app independently.
 Receiver volume-setting interoperability remains a separate physical check:
 this safety-oriented verifier deliberately does not test volume writes.
-Offline tooling checks: `node --test scripts/verify-homepod-transient.test.mjs`
-and `node --test scripts/raop-hardware-common.test.mjs`.
+Offline tooling checks: `npx vitest run scripts/verify-homepod-transient.test.mjs`.
 
 **AirPlay 2 realtime audio** (audible with volume changes on the [tested models](https://github.com/energee/node-appletv-remote/blob/main/README.md#tested-on);
 text metadata is accepted but nothing is shown on screen, even with the screen awake; other receivers and the details marked unverified below are untested on hardware). Pass the HAP `Credentials` that `PairSetup` (or `atv pair`) produced for
