@@ -171,6 +171,32 @@ evidence. Routed/subnet-isolated interoperability remains unverified; no result
 here establishes NAT traversal, receiver control/media support or cryptographic trust.
 
 
+## Device information
+
+`device.deviceInfo` from `scan()` and `atv.deviceInfo` on `AppleTV` expose
+`friendlyModel`, `rawModel`, `osFamily`, `version`, `build`, `hardwareAddress`
+and `outputIdentifier` when known. Unknown fields are omitted, not guessed.
+Known Apple TV/HomePod identifiers have friendly model names; an unrecognized
+model retains its raw identifier without inventing a generation or OS.
+
+Each field has a `sources` entry: `advertised` or `authenticated`. Discovery
+prefers the AirPlay model, then Companion, standalone MRP `ModelName`, then RAOP;
+OS versions use AirPlay
+`osvers`, never the AirPlay software `srcvers`. Standalone MRP supplies its
+advertised build. After an authenticated MRP connection, DeviceInfo and its
+updates override only the fields actually supplied (localized model, build,
+and output identifier). Missing updates retain earlier evidence. The snapshot
+is last-observed metadata, not a connectivity or freshness guarantee.
+
+Hardware addresses use a valid advertised AirPlay MAC, then standalone MRP
+`MacAddress`, then the RAOP instance MAC. Bluetooth addresses are not relabeled
+as Ethernet/Wi-Fi. Output identifiers
+use advertised `psi`, then authenticated `clusterID` or `deviceUID`. They do not
+replace `deviceId`, advertised aliases, grouping or `airplayPsi`: keep using
+the latter for discovery-based routing. MACs, output IDs and aliases can identify
+a household or device across sessions; redact them before sharing snapshots.
+No connection or pairing occurs when reading discovery information.
+
 ## Optional storage
 
 Storage is opt-in: existing explicit credentials never cause filesystem access. Call
