@@ -51,6 +51,38 @@ open while playing. No failed operation is replayed or downgraded.
 At this entry point URL/file playback uses modern AirPlay; standalone explicit
 legacy HTTP playback remains available below.
 
+### Active controls and externally started playback
+
+While a stream is owned (including setup), generic `session.execute('stop')` stops
+that stream. RAOP absolute `setVolume` and `setStreamMetadata` go only to its sender,
+even if the session normally prefers Companion for volume. Accepted volume is a
+sender setting, not receiver-observed volume. RAOP volume availability is `unknown`
+until dispatch because the standalone sender may still be setting up; a rejected
+command never falls back to Companion/MRP. URL playback does not expose volume.
+
+Play, pause/resume, toggle, next/previous, skipping, seeking, shuffle/repeat, relative
+volume, output routing, queue and artwork operations are unavailable for owned streams and reject
+without dispatch to an unrelated app. Do not use `getState` (raw MRP state) for a
+stream: `getNowPlaying` and `nowPlaying` return its normalized sender snapshot.
+PCM metadata/duration come from stream options; Buffer sources additionally provide
+sample-count duration. The PCM handle's `senderProgress` exposes the immutable
+paced-frame snapshot independently of receiver state. `featureSnapshot()` reports
+the stream's protocol for owned operations, not an unrelated control provider.
+No receiver playback state, elapsed position or rate is
+invented from a wall clock or source delivery. URL status is updated explicitly by
+the playback handle's `getStatus()`. `idle` still does not release ownership.
+
+`streamOwnership` emits the active handle, or `undefined` on release.
+`featureAvailability` also notifies on both transitions, with `{ stream: 'raop' |
+'airplay' | undefined }`; query individual operations for current availability.
+Normal control-provider preferences and their latest snapshots resume after natural
+completion, stop, setup failure, abort or close. Stale stream callbacks cannot
+replace a later owner. Device power, navigation and text input remain device controls.
+
+Externally started playback does not acquire session ownership: normal MRP/Companion
+routing continues, and the session does not pretend it can stop a sender it does
+not own. Closing a session only stops streams created through that session.
+
 ## Media URL playback (AirPlay 2)
 
 ```typescript

@@ -12,6 +12,11 @@ const state = vi.hoisted(() => ({
   companion: [] as Array<EventEmitter & { requests: Array<[string, OpackDict]>; close: () => void }>,
   failMRP: false, failCompanion: false, failAfterCompanionState: false, rejectCommand: false, rejectPower: false,
   pauseMRP: undefined as undefined | (() => Promise<void>),
+  streamCalls: [] as Array<[string, unknown]>,
+  failStreamControl: false,
+  failStreamSetup: false,
+  finishAudio: undefined as undefined | (() => void),
+  waitMetadata: undefined as undefined | Promise<void>,
 }));
 // Mock factories run before static imports initialize; dynamic imports intentionally establish this transport-module boundary.
 vi.mock('../connection.js', async () => {
@@ -55,6 +60,25 @@ vi.mock('../companion/connection.js', async () => {
   } };
 });
 
+vi.mock('../raop/stream.js', () => ({ RaopStream: class {
+  readonly profile = 'airplay2';
+  async stream(_source: unknown, options: { signal: AbortSignal }) {
+    if (state.failStreamSetup) throw new Error('Stream authentication rejected');
+    await new Promise<void>((resolve, reject) => {
+      state.finishAudio = resolve;
+      options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+    });
+  }
+  async setVolume(volume: number) {
+    state.streamCalls.push(['volume', volume]);
+    if (state.failStreamControl) throw new Error('Stream volume rejected');
+  }
+  async setMetadata(metadata: unknown) {
+    state.streamCalls.push(['metadata', metadata]);
+    if (state.waitMetadata) await state.waitMetadata;
+  }
+} }));
+
 const device: DiscoveredDeviceInfo = {
   name: 'Synthetic', address: '127.0.0.1', deviceId: 'synthetic', model: 'AppleTV6,2',
   port: 7000, mrpPort: 49152, companionPort: 49153,
@@ -66,6 +90,10 @@ beforeEach(() => {
   state.mrp.length = 0; state.companion.length = 0;
   state.failMRP = state.failCompanion = state.failAfterCompanionState = state.rejectCommand = state.rejectPower = false;
   state.pauseMRP = undefined;
+  state.streamCalls.length = 0;
+  state.failStreamControl = state.failStreamSetup = false;
+  state.finishAudio = undefined;
+  state.waitMetadata = undefined;
 });
 
 describe('operation policy', () => {
@@ -243,6 +271,111 @@ describe('enumerable runtime features', () => {
     for (const operation of SESSION_OPERATIONS) expect(session.featureSnapshot()[operation].availability).toBe(session.featureAvailability(operation));
     await session.close();
     expect(session.featureSnapshot().play.availability).toBe('unavailable');
+  });
+});
+
+describe('owned stream routing on mixed control sessions', () => {
+  const streamingDevice = { ...device, raopAddress: '127.0.0.2', raopPort: 5000, raopTxt: {} };
+  it('owns stop, absolute volume and metadata without claiming pause or falling back', async () => {
+    const session = new DeviceSession(streamingDevice, { credentials, preferences: { setVolume: 'companion', getState: 'mrp' } });
+    await session.connect();
+    const ownership: unknown[] = [];
+    session.on('streamOwnership', value => ownership.push(value));
+    const publications: string[] = [];
+    session.on('nowPlaying', value => publications.push(value.title));
+    const audio = session.streamPcm(Buffer.alloc(4 * 44100), { metadata: { title: 'Sender' } });
+    expect(session.nowPlaying.title).toBe('Sender');
+    expect(session.nowPlaying.duration).toBe(1);
+    expect(session.nowPlaying.hasElapsedTime).toBe(false);
+    expect(session.featureAvailability('stop')).toBe('supported');
+    expect(session.featureAvailability('pause')).toBe('unsupported');
+    expect(session.featureAvailability('setVolume')).toBe('unknown');
+    expect(session.featureSnapshot().stop).toEqual({ availability: 'supported', provider: 'raop' });
+    expect(session.featureSnapshot().setVolume.provider).toBe('raop');
+    expect(session.featureAvailability('requestArtworkInfo')).toBe('unsupported');
+    await expect(session.execute('requestArtworkInfo')).rejects.toThrow('does not support');
+    const controlBytes = state.mrp[0].bytes.length;
+    const companionRequests = state.companion[0].requests.length;
+    state.mrp[0].emit('mrp-message', { type: MessageType.SetState, '.setStateMessage': { nowPlayingInfo: { title: 'External' } } });
+    expect(publications).toEqual(['Sender']);
+    await session.execute('setVolume', 35);
+    expect(session.volume).toBe(35);
+    await session.setStreamMetadata({ title: 'Updated' });
+    expect((await session.execute('getNowPlaying')).title).toBe('Updated');
+    state.failStreamControl = true;
+    await expect(session.execute('setVolume', 40)).rejects.toThrow('Stream volume rejected');
+    await expect(session.execute('pause')).rejects.toThrow('does not support');
+    await expect(session.sendKeyCommand(Key.Play)).rejects.toThrow('does not support');
+    for (const operation of ['addOutputDevices', 'removeOutputDevices', 'setOutputDevices'] as const) {
+      expect(session.featureAvailability(operation)).toBe('unsupported');
+      await expect(session.execute(operation, ['unrelated-output'])).rejects.toThrow('does not support');
+    }
+    const keyboard = vi.fn();
+    const textInput = vi.fn();
+    session.on('keyboard', keyboard);
+    session.on('textInput', textInput);
+    state.mrp[0].emit('mrp-message', { type: MessageType.Keyboard, '.keyboardMessage': { state: 0 } });
+    state.mrp[0].emit('mrp-message', { type: MessageType.TextInput, '.textInputMessage': { text: 'ignored' } });
+    expect(keyboard).not.toHaveBeenCalled();
+    expect(textInput).not.toHaveBeenCalled();
+    state.mrp[1].emit('mrp-message', { type: MessageType.Keyboard, '.keyboardMessage': { state: 1, attributes: { title: 'Search' } } });
+    state.mrp[1].emit('mrp-message', { type: MessageType.TextInput, '.textInputMessage': { text: 'query' } });
+    expect(keyboard).toHaveBeenCalledWith(expect.objectContaining({ focused: true, title: 'Search' }));
+    expect(textInput).toHaveBeenCalledWith(expect.objectContaining({ text: 'query' }));
+    expect(state.mrp[0].bytes).toHaveLength(controlBytes);
+    expect(state.companion[0].requests).toHaveLength(companionRequests);
+    await session.execute('stop');
+    await expect(audio.completion).rejects.toThrow();
+    expect(session.activeStream).toBeUndefined();
+    expect(session.nowPlaying.title).toBe('External');
+    expect(session.featureSnapshot().setVolume.provider).toBe('companion');
+    expect(ownership).toEqual([audio, undefined]);
+    await session.execute('play');
+    expect(state.mrp[0].bytes).toHaveLength(controlBytes + 1);
+    await session.close();
+  });
+
+  it('does not publish late metadata from an owner replaced after completion', async () => {
+    const session = new DeviceSession(streamingDevice, { credentials });
+    await session.connect();
+    const first = session.streamPcm(Buffer.alloc(4), { metadata: { title: 'First' } });
+    let finishMetadata!: () => void;
+    state.waitMetadata = new Promise<void>(resolve => { finishMetadata = resolve; });
+    const updating = session.setStreamMetadata({ title: 'Old result' });
+    state.finishAudio!();
+    await first.completion;
+    const second = session.streamPcm(Buffer.alloc(4), { metadata: { title: 'Second' } });
+    finishMetadata();
+    await updating;
+    expect(session.nowPlaying.title).toBe('Second');
+    expect(session.activeStream).toBe(second);
+    await session.close();
+  });
+
+  it('restores normal routing on natural completion, setup rejection, abort and close', async () => {
+    const session = new DeviceSession(streamingDevice, { credentials });
+    await session.connect();
+    const changes: unknown[] = [];
+    session.on('featureAvailability', event => { if (event) changes.push(event.stream); });
+    const audio = session.streamPcm(Buffer.alloc(4));
+    expect(() => session.streamPcm(Buffer.alloc(4))).toThrow('already owns');
+    state.finishAudio!();
+    await audio.completion;
+    expect(session.activeStream).toBeUndefined();
+    state.failStreamSetup = true;
+    const failed = session.streamPcm(Buffer.alloc(4));
+    await expect(failed.completion).rejects.toThrow('Stream authentication rejected');
+    expect(session.activeStream).toBeUndefined();
+    state.failStreamSetup = false;
+    const abort = new AbortController();
+    const canceled = session.streamPcm(Buffer.alloc(4), { signal: abort.signal });
+    abort.abort();
+    await expect(canceled.completion).rejects.toThrow();
+    const closing = session.streamPcm(Buffer.alloc(4));
+    await session.close();
+    await expect(closing.completion).rejects.toThrow();
+    expect(session.activeStream).toBeUndefined();
+    expect(changes).toEqual(['raop', undefined, 'raop', undefined, 'raop', undefined, 'raop', undefined]);
   });
 });
 

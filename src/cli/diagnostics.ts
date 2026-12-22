@@ -31,7 +31,7 @@ export interface DiagnosticReport {
   storage: 'loaded' | 'unavailable';
   decoder: { ffmpeg: 'available' | 'missing' | 'unavailable' };
   services: DiagnosticService[];
-  operation: { name: SessionOperation | null; candidates: ControlProtocol[]; selectedProvider: ControlProtocol | null; availability: FeatureAvailability; selectionEvidence: 'unobserved' | 'feature-snapshot' };
+  operation: { name: SessionOperation | null; candidates: ControlProtocol[]; selectedProvider: Protocol | null; availability: FeatureAvailability; selectionEvidence: 'unobserved' | 'feature-snapshot' };
   observations: Finding[];
   hypotheses: Hypothesis[];
 }
