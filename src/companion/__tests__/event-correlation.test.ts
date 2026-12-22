@@ -115,16 +115,20 @@ describe('Companion request and event correlation', () => {
     if (readyTransports instanceof WeakSet) readyTransports.add(connection);
     try {
       const suspend = tv.suspend();
-      const release = requests[0];
+      const status = requests[0];
+      expect(status.get('_i')).toBe('FetchAttentionState');
+      receive(new Map<OpackValue, OpackValue>([['_x', status.get('_x')!], ['_t', 3], ['_c', new Map([['state', 3]])]]));
+      await vi.waitFor(() => expect(requests).toHaveLength(2));
+      const release = requests[1];
       expect((release.get('_c') as OpackDict)).toEqual(new Map([['_hBtS', 2], ['_hidC', 12]]));
       receive(new Map<OpackValue, OpackValue>([['_x', release.get('_x')!], ['_t', 3], ['_c', new Map()], ['_ec', 1]]));
       await expect(suspend).rejects.toThrow('Companion _hidC');
 
       const wake = tv.wake();
-      const wakeRelease = requests[1];
+      const wakeRelease = requests[2];
       receive(new Map<OpackValue, OpackValue>([['_x', wakeRelease.get('_x')!], ['_t', 3], ['_c', new Map()], ['_em', 'restricted']]));
       await expect(wake).rejects.toThrow('Companion _hidC failed: restricted');
-      expect(requests).toHaveLength(2);
+      expect(requests).toHaveLength(3);
     } finally { connection.close(); }
   });
 

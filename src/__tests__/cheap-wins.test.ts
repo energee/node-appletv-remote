@@ -233,8 +233,9 @@ describe('Power state', () => {
     expect(atv.powerState).toBe(PowerState.On);
     expect(await atv.fetchPowerState()).toBe(PowerState.On);
     expect(changes).not.toHaveBeenCalled();
-    expect(requests.map(([id]) => id)).toEqual(['FetchAttentionState', '_hidC', 'FetchAttentionState']);
-    expect(requests[1][1]).toEqual(new Map([['_hidC', code], ['_hBtS', 2]]));
+    expect(requests.filter(([id]) => id === '_hidC')).toEqual([
+      ['_hidC', new Map([['_hidC', code], ['_hBtS', 2]])],
+    ]);
   });
 
   it('retains MRP-only wake and system-sleep messages without optimistic state', async () => {

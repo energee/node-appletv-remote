@@ -446,11 +446,22 @@ ten seconds. Companion `wake()` and `suspend()` each send one acknowledged relea
 `_hidC` request (`_hBtS: 2`, Wake 13 / Sleep 12), not a navigation press/release pair.
 They accept no hold/double-tap modifier. MRP-only wake and System Sleep HID remain unchanged.
 
+Companion `suspend()` checks `FetchAttentionState` before sending Sleep. During wake,
+tvOS can still report asleep briefly, then report `On` before it accepts Sleep.
+On AppleTV6,2 and AppleTV5,3 running tvOS 26.6.1, Sleep was acknowledged but ignored
+in raw state 2. Both reached state 3 about 5.5 seconds after Wake. The client waits
+through state 2 and, after its own Wake, the initial asleep reading. It stops waiting
+after six seconds of polling because state 2 can also mean a persistent screensaver.
+Only status reads repeat, never the Sleep command.
+
 To opt into confirmation, use `await atv.setPowerState(PowerState.On, { timeoutMs: 5000,
 signal })` (or `PowerState.Off`). `DeviceSession` exposes the same typed helper through
 `session.execute('setPowerState', PowerState.On, { timeoutMs: 5000, signal })`; strict
 routing preferences can select its provider. Existing `wake()`/`suspend()` still resolve on
 dispatch acknowledgement, not state confirmation.
+For `Off`, the timeout includes the readiness check. Allow room for wake and
+confirmation (for example, `timeoutMs: 10000`). Cancellation or timeout before
+dispatch prevents a delayed Sleep from being sent.
 
 `PowerWaitOptions.timeoutMs` must be positive and finite (at most 2147483647 ms);
 `signal` cancels only the wait, not a command already sent. Observation is installed before
@@ -466,7 +477,7 @@ within that lifetime resolves without sending another command. Stale/unknown cac
 short-circuit. A new matching report may repeat the cached value without emitting a public
 `powerState` change. Concurrent waits have independent deadlines and cancellation.
 Reported power is the receiver's logical state, **not proof of panel, front-light, or
-HDMI-CEC behavior**. No physical-device verification was performed for this helper.
+HDMI-CEC behavior**.
 
 Recognized `SystemStatus`/`TVSystemStatus` notices with missing/non-map content or
 missing/invalid state reset power to `Unknown` rather than retaining stale On/Off.

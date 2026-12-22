@@ -11,6 +11,7 @@ export interface PowerObservation<State> { state: State; observedAt: number }
 export function waitForPower<State>(target: State, options: PowerWaitOptions, source: {
   current: () => PowerObservation<State> | undefined;
   observe: (report: (state: State) => void, lost: () => void) => () => void;
+  prepare?: (signal: AbortSignal) => Promise<void>;
   subscribe: () => void;
   dispatch: () => Promise<void>;
 }): Promise<void> {
@@ -24,6 +25,7 @@ export function waitForPower<State>(target: State, options: PowerWaitOptions, so
   if (maxAgeMs > 0 && cached?.state === target && performance.now() - cached.observedAt <= maxAgeMs) return Promise.resolve();
 
   return new Promise<void>((resolve, reject) => {
+    const preparation = source.prepare && new AbortController();
     let finished = false;
     let acknowledged = false;
     let observed = false;
@@ -32,6 +34,7 @@ export function waitForPower<State>(target: State, options: PowerWaitOptions, so
       if (finished) return;
       finished = true;
       clearTimeout(timer);
+      preparation?.abort();
       detach();
       signal?.removeEventListener('abort', abort);
       if (succeeded) resolve(); else reject(error);
@@ -46,6 +49,12 @@ export function waitForPower<State>(target: State, options: PowerWaitOptions, so
     // Observation precedes subscription and dispatch, including synchronous early reports.
     void (async () => {
       try {
+        if (source.prepare && preparation) {
+          await source.prepare(preparation.signal);
+          if (finished) return;
+          // A status seen before dispatch (e.g. still asleep during wake) cannot confirm this request.
+          observed = false;
+        }
         source.subscribe();
         if (finished) return;
         await source.dispatch();

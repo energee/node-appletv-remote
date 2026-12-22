@@ -6,6 +6,17 @@ import { CompanionConnection } from '../companion/connection.js';
 import { Credentials } from '../credentials.js';
 import { MessageType } from '../mrp/messages.js';
 
+// Drive node:timers/promises with the same clock as the confirmation deadline.
+vi.mock('node:timers/promises', () => ({
+  setTimeout: (ms: number, value: unknown, options?: { signal?: AbortSignal }) => new Promise((resolve, reject) => {
+    const signal = options?.signal;
+    signal?.throwIfAborted();
+    const abort = () => { clearTimeout(timer); reject(signal?.reason); };
+    const timer = setTimeout(() => { signal?.removeEventListener('abort', abort); resolve(value); }, ms);
+    signal?.addEventListener('abort', abort, { once: true });
+  }),
+}));
+
 const credentials = new Credentials({ clientId: 'test', serverId: 'server', clientLTSK: Buffer.alloc(32), clientLTPK: Buffer.alloc(32), serverLTPK: Buffer.alloc(32) });
 const device = { name: 'Synthetic', address: 'offline', port: 7000, companionPort: 1234, deviceId: 'test', model: 'test' };
 beforeEach(() => { vi.useFakeTimers(); });
@@ -143,11 +154,98 @@ describe.each(['mrp', 'companion'] as const)('%s confirmed power', protocol => {
     const f = await fixture(protocol);
     f.report(PowerState.On);
     const waiting = f.tv.setPowerState(PowerState.Off, { timeoutMs: 100 });
+    await vi.advanceTimersByTimeAsync(0);
     expect(f.tv.powerState).toBe(PowerState.On);
     f.report(PowerState.Off);
     await vi.advanceTimersByTimeAsync(50);
     await waiting;
     expect(f.tv.powerState).toBe(PowerState.Off);
+    await f.tv.close();
+  });
+});
+
+describe('Companion sleep during wake', () => {
+  async function waking() {
+    const f = await fixture('companion');
+    let state = 2;
+    const sleepStates: number[] = [];
+    vi.mocked(CompanionConnection.prototype.sendRequest).mockImplementation(async (id, content) => {
+      if (id === '_hidC' && content.get('_hidC') === 12) sleepStates.push(state);
+      return new Map([['_c', new Map([['state', state]])]]);
+    });
+    return { ...f, sleepStates, status: (next: number) => { state = next; } };
+  }
+
+  it('waits through stale asleep and transitional On before sending Sleep once', async () => {
+    const f = await waking();
+    f.status(1);
+    await f.tv.wake();
+    const pending = f.tv.suspend();
+    await vi.advanceTimersByTimeAsync(500);
+    f.status(2);
+    expect(await f.tv.fetchPowerState()).toBe(PowerState.On);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(f.sleepStates).toEqual([]);
+    f.status(3);
+    await vi.advanceTimersByTimeAsync(250);
+    await pending;
+    expect(f.sleepStates).toEqual([3]);
+    expect(f.tv.powerState).toBe(PowerState.On);
+    await f.tv.close();
+  });
+
+  it('guards fresh sessions and ignores an Off report during preparation', async () => {
+    const f = await waking();
+    let complete = false;
+    const pending = f.tv.setPowerState(PowerState.Off, { timeoutMs: 7000 }).then(() => { complete = true; });
+    f.report(PowerState.Off);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(f.sleepStates).toEqual([]);
+    f.status(3);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(f.sleepStates).toEqual([3]);
+    expect(complete).toBe(false);
+    f.report(PowerState.Off);
+    await pending;
+    await f.tv.close();
+  });
+
+  it('does not put the receiver to sleep after a newer wake request', async () => {
+    const f = await waking();
+    const pending = f.tv.suspend();
+    const rejected = expect(pending).rejects.toThrow('superseded');
+    await vi.advanceTimersByTimeAsync(100);
+    await f.tv.wake();
+    f.status(3);
+    await vi.advanceTimersByTimeAsync(250);
+    await rejected;
+    expect(f.sleepStates).toEqual([]);
+    await f.tv.close();
+  });
+
+  it('still sends a single sleep on a persistent screensaver', async () => {
+    const f = await waking();
+    const pending = f.tv.suspend();
+    await vi.advanceTimersByTimeAsync(6100);
+    await pending;
+    expect(f.sleepStates).toEqual([2]);
+    await f.tv.close();
+  });
+
+  it.each(['timeout', 'abort', 'close'] as const)('never dispatches after %s while waiting', async reason => {
+    const f = await waking();
+    const controller = new AbortController();
+    const pending = f.tv.setPowerState(PowerState.Off, { timeoutMs: 500, signal: controller.signal });
+    const rejected = expect(pending).rejects.toThrow({ timeout: 'Timed out', abort: 'cancelled', close: 'Connection closed' }[reason]);
+    await vi.advanceTimersByTimeAsync(100);
+    if (reason === 'abort') controller.abort(new Error('cancelled'));
+    if (reason === 'close') await f.tv.close();
+    await vi.advanceTimersByTimeAsync(500);
+    await rejected;
+    f.status(3);
+    await vi.advanceTimersByTimeAsync(7000);
+    expect(f.sleepStates).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
     await f.tv.close();
   });
 });

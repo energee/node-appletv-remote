@@ -167,7 +167,11 @@ const COMPANION_HID = {
   playPause: 14, channelUp: 15, channelDown: 16, guide: 17, pageUp: 18, pageDown: 19,
 } as const;
 
-/** Companion SystemStatus `state`: 1 asleep, 2 screensaver, 3 awake, 4 idle. */
+// Both tested tvOS receivers reached state 3 about 5.5 s after Wake.
+// State 2 can also be a persistent screensaver, so never wait for it indefinitely.
+const COMPANION_WAKE_WINDOW_MS = 6000;
+
+/** Companion SystemStatus `state`: 1 asleep, 2 screensaver or waking, 3 awake, 4 idle. */
 function powerStateFromStatus(state: unknown): PowerState {
   if (state === 1) return PowerState.Off;
   if (state === 2 || state === 3 || state === 4) return PowerState.On;
@@ -332,6 +336,7 @@ export class AppleTV extends EventEmitter {
   powerState: PowerState = PowerState.Unknown;
   private powerObservations = new WeakMap<object, PowerObservation<PowerState>>();
   private powerReports = new EventEmitter();
+  private companionWake?: { until: number };
   /** Last text-field focus from Companion RTI; set by connectCompanion()'s `_tiStart` reply, then `_tiStarted`/`_tiStopped` events; unknown before Companion connects and after it closes. */
   textFocusState: KeyboardFocusState = KeyboardFocusState.Unknown;
 
@@ -760,7 +765,9 @@ export class AppleTV extends EventEmitter {
     const operation = target === PowerState.On ? 'wake' : 'suspend';
     const companion = this.controlTransport(operation) === 'companion';
     const connection = companion ? this.requireCompanion() : this.requireConnection();
+    const sleep = companion && target === PowerState.Off ? connection as CompanionConnection : undefined;
     await waitForPower(target, options, {
+      prepare: sleep ? signal => this.waitForSleepReadiness(sleep, signal) : undefined,
       current: () => this.powerObservations.get(connection),
       observe: (report, lost) => {
         const observed = (source: object, state: PowerState) => { if (source === connection) report(state); };
@@ -777,15 +784,43 @@ export class AppleTV extends EventEmitter {
       subscribe: () => {
         if (companion) (connection as CompanionConnection).sendMessage('_interest', new Map([['_regEvents', ['SystemStatus', 'TVSystemStatus']]]));
       },
-      dispatch: () => target === PowerState.On ? this.wake() : this.suspend(),
+      dispatch: () => {
+        if (sleep) return this.sendCompanionSleep(sleep);
+        return target === PowerState.On ? this.wake() : this.suspend();
+      },
     });
+  }
+
+  /** tvOS acknowledges but ignores Sleep during wake. Check raw status, not the lossy On/Off mapping. */
+  private async waitForSleepReadiness(connection: CompanionConnection, signal?: AbortSignal): Promise<void> {
+    const wake = this.companionWake;
+    const deadline = performance.now() + COMPANION_WAKE_WINDOW_MS;
+    for (;;) {
+      signal?.throwIfAborted();
+      if (this.companionConnection !== connection) throw new Error('Companion connection changed before sleep');
+      const reply = await this.checkedCompanion(connection, 'FetchAttentionState', new Map());
+      if (wake !== this.companionWake) throw new Error('Sleep superseded by a new wake request');
+      const content = reply.get('_c');
+      const state = content instanceof Map ? content.get('state') : undefined;
+      const now = performance.now();
+      // Wake can initially still report 1. A fresh connection can see 2 without having sent Wake.
+      if (state !== 2 && !(state === 1 && wake && now < wake.until)) return;
+      if (now >= deadline) return;
+      await delay(Math.min(250, deadline - now), undefined, { signal });
+    }
+  }
+
+  private async sendCompanionSleep(connection: CompanionConnection): Promise<void> {
+    if (this.companionConnection !== connection) throw new Error('Companion connection changed before sleep');
+    await this.checkedCompanion(connection, '_hidC', new Map([['_hBtS', 2], ['_hidC', COMPANION_HID.suspend]]));
   }
 
   /** Request sleep; Companion power uses release-only HID and state remains observational. */
   async suspend(): Promise<void> {
     if (this.controlTransport('suspend') === 'companion') {
-      await this.checkedCompanion(this.requireCompanion(), '_hidC', new Map([['_hBtS', 2], ['_hidC', COMPANION_HID.suspend]]));
-      return;
+      const connection = this.requireCompanion();
+      await this.waitForSleepReadiness(connection);
+      return this.sendCompanionSleep(connection);
     }
     const conn = this.requireConnection();
     const downMsg = await MRPMessage.sendHIDEvent(1, 0x82, true);
@@ -798,7 +833,14 @@ export class AppleTV extends EventEmitter {
   /** Request wake; Companion power uses release-only HID and state remains observational. */
   async wake(): Promise<void> {
     if (this.controlTransport('wake') === 'companion') {
-      await this.checkedCompanion(this.requireCompanion(), '_hidC', new Map([['_hBtS', 2], ['_hidC', COMPANION_HID.wake]]));
+      const connection = this.requireCompanion();
+      const wake = this.companionWake = { until: performance.now() + COMPANION_WAKE_WINDOW_MS };
+      try {
+        await this.checkedCompanion(connection, '_hidC', new Map([['_hBtS', 2], ['_hidC', COMPANION_HID.wake]]));
+      } catch (error) {
+        if (this.companionWake === wake) this.companionWake = undefined;
+        throw error;
+      }
       return;
     }
     const conn = this.requireConnection();
@@ -1276,6 +1318,7 @@ export class AppleTV extends EventEmitter {
   }
 
   private clearCompanionControlState(): void {
+    this.companionWake = undefined;
     const hadControls = this.companionMediaControls !== undefined;
     this.companionMediaControls = undefined;
     this.companionVolume = undefined;
