@@ -8,6 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { waitForPower, type PowerObservation, type PowerWaitOptions } from './power-wait.js';
+import { ArtworkCache, type ArtworkOptions, type ArtworkResult } from './artwork.js';
 import { PairSetup } from './auth/pair-setup.js';
 import { AirPlayConnection } from './connection.js';
 import { LegacyMRPConnection } from './mrp/legacy-connection.js';

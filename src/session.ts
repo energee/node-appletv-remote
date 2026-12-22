@@ -21,7 +21,7 @@ const MRP_OPERATIONS = [
   'up', 'down', 'left', 'right', 'select', 'menu', 'home', 'homeHold', 'topMenu', 'playPause',
   'play', 'pause', 'stop', 'next', 'previous', 'skipForward', 'skipBackward', 'volumeUp', 'volumeDown',
   'setPosition', 'setShuffle', 'setRepeat', 'setVolume', 'wake', 'suspend', 'setPowerState', 'deleteText',
-  'getNowPlaying', 'getState', 'requestPlaybackQueue', 'requestArtwork',
+  'getNowPlaying', 'getState', 'requestPlaybackQueue', 'requestArtwork', 'requestArtworkInfo',
   'addOutputDevices', 'removeOutputDevices', 'setOutputDevices', 'fetchPowerState', 'subscribePowerState',
 ] as const;
 const COMPANION_OPERATIONS = [
