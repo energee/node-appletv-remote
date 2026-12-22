@@ -382,7 +382,7 @@ export class AirPlayPlaybackSession extends EventEmitter<{ close: [error?: Error
     });
   }
 
-  /** Last receiver playbackState pushed (loading/playing/paused/stopped), finer than getStatus().state; no round trip. */
+  /** Last pushed playbackState, or a polled terminal stopped state; finer than getStatus().state, with no round trip. */
   get state(): string | undefined { return this.pushedState; }
 
   /**

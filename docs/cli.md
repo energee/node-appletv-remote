@@ -22,6 +22,10 @@ atv messages [deviceId]           # stream raw MRP messages until Ctrl+C
 atv keyboard [deviceId]           # stream keyboard/text events
 atv --help                       # complete syntax and available keys
 
+# AirPlay media playback (requires atv pair; owns a separate session)
+atv play-url https://media.example/master.m3u8 "Living Room" --position 12.5
+atv --json play-url https://media.example/master.m3u8 --startup-timeout 20 --timeout 3600
+
 # AirPlay/MRP-only operations
 atv stop [deviceId]
 atv seek 120.5 [deviceId]         # absolute position in seconds (>= 0)

@@ -788,6 +788,9 @@ function help(): void {
   atv command <key> [action] [device]  Send a routed key or Companion button (alias: cmd);
                                        action: singleTap (default), doubleTap, hold
                                        (case-insensitive)
+  atv play-url <http(s)-url> [device] [--position <seconds>]
+                                       [--startup-timeout <seconds>] [--timeout <seconds>]
+                                       Own AirPlay playback until stopped; Ctrl+C cancels
   atv stop [device]
   atv seek <seconds> [device]          Absolute position, >= 0
   atv skip-forward <seconds> [device]  Positive interval
@@ -889,6 +892,8 @@ interface JsonOperationContext {
   signal: AbortSignal;
   select(id: string): void;
   register(client: DeviceSession): void;
+  registerPlayback?(client: AirPlayPlaybackSession): void;
+  event?(data: Record<string, unknown>): void;
 }
 
 function commandFailure(error: unknown, client: DeviceSession): never {
@@ -1055,6 +1060,9 @@ function jsonError(error: unknown): Record<string, unknown> {
   const protocol = error && typeof error === 'object' && 'errorCode' in error ? error.errorCode : undefined;
   let code = 'operation_failed';
   let message = 'Operation failed';
+  if (error instanceof MediaPlaybackError) {
+    return { code: error.code, message: error.message, accepted: error.accepted, observedPlayback: error.observedPlayback };
+  }
   if (error instanceof JsonOutputLimitError) { code = 'output_limit'; message = error.message; }
   else if (/Unsupported in JSON mode/i.test(detail)) { code = 'unsupported'; message = 'Command is unsupported in JSON mode'; }
   else if (/No text field is focused|not focused/i.test(detail)) { code = 'text_unfocused'; message = 'No text field is focused'; }
@@ -1180,7 +1188,7 @@ async function mainJson(argv: string[]): Promise<void> {
   const [command, ...args] = argv;
   const writer = new JsonLineWriter();
   const controller = new AbortController();
-  let active: DeviceSession | undefined;
+  let active: { close(): void | Promise<void> } | undefined;
   let selectedId: string | undefined;
   let cancelled = false;
   const cancel = (exitCode: number, signal?: string) => {
@@ -1221,6 +1229,8 @@ async function mainJson(argv: string[]): Promise<void> {
       signal: controller.signal,
       select: id => { selectedId = id; },
       register: client => { active = client; },
+      registerPlayback: client => { active = client; },
+      event: data => writer.write(jsonRecord('event', command, data, selectedId)),
     };
     const result = await main(argv, true, context);
     if (cancelled) return;
@@ -1534,6 +1544,6 @@ if (isScript) {
     // The command has already awaited owned-transport cleanup; only the executable may force exit.
     if (error instanceof JsonOutputStalledError) process.exit(1);
     console.error(`Error: ${error instanceof Error ? error.message : String(error)}`);
-    process.exitCode = 1;
+    if (!(error instanceof MediaPlaybackError && error.code === 'cancelled')) process.exitCode = 1;
   });
 }
