@@ -203,6 +203,26 @@ successful audio runs do not imply discovery always succeeds.
 On tvOS 26.6, text/artwork/progress requests were accepted without visible metadata
 display. Protocol acceptance is not proof that a receiver displays the supplied tags.
 
+**What reached the receiver?** On AppleTV6,2 and AppleTV5,3 with tvOS 26.6.1
+(23L781), both advertising `md=0,1,2`, we started an 18-second silent stereo
+PCM fixture over paired realtime AirPlay 2 and cancelled after sampling.
+The fixture used title `Controlled sample`,
+artist `Local Test`, a solid orange 320×320 JPEG and `duration: 18`. A separate
+authenticated MRP connection observed the following on both receivers:
+
+| Field | Receiver readback |
+| --- | --- |
+| Text | Title and artist matched. Changing just the title to `Second sample` updated MRP without reconnecting. |
+| Artwork | A 200×200 request returned the orange cover. Decoded mean RGB was (223, 129, 55), within two levels per channel of the source color. |
+| Progress | Duration was 18 seconds. Two samples at least four seconds apart both showed `Stopped`, rate 0 and elapsed time 0. |
+
+A separate run with a 36-second source showed sender position increasing while MRP elapsed
+time stayed at zero. Don't use MRP's stopped state alone to decide that a RAOP
+sender is idle or treat its duration as proof of advancing receiver progress.
+The 26.6.1 checks measured receiver metadata, **not** the on-screen Now Playing
+surface or audibility. A visible comparison with another sender on the same
+output remains open in [#159](https://github.com/energee/node-appletv-remote/issues/159).
+
 `scan()` browses `_raop._tcp` and fills `raopAddress`, `raopPort` and `raopTxt` (see
 [Discovery](internals.md#discovery-and-transport-selection)). End to end, discovering a receiver and
 playing a WAV file takes only library calls:
