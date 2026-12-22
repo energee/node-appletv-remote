@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { discoveryReport } from './check-raop-discovery.mjs';
-import { RaopStream } from '../dist/raop/stream.js';
+import { RaopStream } from '../src/raop/stream.ts';
 
 const legacy = { cn: '0,1', et: '0', tp: 'UDP', sr: '44100', ss: '16', ch: '2', am: 'AirPort10,115', vs: '105.1' };
 function receiver(record = legacy) {

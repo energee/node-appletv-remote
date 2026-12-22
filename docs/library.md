@@ -133,10 +133,10 @@ services exist (or the legacy RAOP-only result), and investigates missing, dupli
 incorrect merges separately from authentication and audible playback. Sleep-proxy
 attribution is not attempted.
 
-Focused report checks (after building):
+Focused offline report checks (no build required):
 
 ```sh
-node --test scripts/check-raop-discovery.test.mjs
+npx vitest run scripts/check-raop-discovery.test.mjs
 ```
 
 ## Optional storage
