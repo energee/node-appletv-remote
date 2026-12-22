@@ -196,6 +196,62 @@ evidence. Routed/subnet-isolated interoperability remains unverified; no result
 here establishes NAT traversal, receiver control/media support or cryptographic trust.
 
 
+### Read-only physical RAOP discovery check (#158)
+
+From a source checkout, build once and run on the receiver's LAN:
+
+```sh
+npm run build
+node scripts/check-raop-discovery.mjs --timeout-ms 10000 > raop-discovery.json
+```
+
+This performs only multicast discovery and constructs `RaopStream` from the returned
+endpoint/TXT. It does **not** call `stream()`, connect to a receiver, pair, read
+credentials, change volume, or play audio. The JSON is an observation, not hardware
+verification performed by this project. Repeat separately with HomePod/HomePod mini
+and a legacy receiver present. No RAOP result means “not observed”, not absent.
+
+An independent AirPlay/RAOP browse runs alongside the library scan. Ephemeral receiver
+numbers have no stable identity across runs. `association` reports candidate counts
+and agreement between the RAOP instance MAC, AirPlay device ID and the scan's AirPlay
+endpoint, without printing any of them. `consistent-unauthenticated` is only agreement
+between advertisements, never authenticated identity or proof of the intended device.
+Host/address-only joins, missing results, duplicate scan endpoints, conflicting record
+variants and ambiguous candidates remain distinct. Normal identical mDNS repeats are
+deduplicated. The two concurrent browsers can receive different packets; missing or
+unmatched observations require a repeat and local investigation, not an automatic
+incorrect-merge verdict. `raop-only-observed` means no associated AirPlay advertisement
+was observed during that window, not proof the receiver never advertises AirPlay.
+
+Endpoint usability means a syntactically usable unicast address and valid port,
+not TCP/RTSP reachability. Scoped link-local IPv6 can be usable for discovery while
+the real `RaopStream` constructor rejects it because streaming currently requires IPv4.
+The report compares a bounded, decoded capability summary to the **actual constructor's**
+profile; rejected construction and mismatched scan TXT remain explicit. Constructor
+acceptance does not exercise stream-time authentication/access checks or prove playback.
+
+Only allowlisted Apple product model forms and dotted numeric advertised versions
+are emitted. Unknown model strings are withheld rather than risking user names or
+serials. The version comes from RAOP `vs`, or matching AirPlay `srcvers`; this is an
+advertised server version, **not necessarily the installed OS version**. Missing and
+withheld fields are explicit. Locally confirm the intended physical model and installed
+software version through the receiver's UI, then record only nonidentifying product/OS
+details alongside the report. Names, addresses, identifiers, raw TXT and exception
+messages are not output; advertisements remain in memory only. The artifact still
+describes product capabilities on your LAN; review it before sharing.
+
+Physical acceptance remains outstanding until an operator checks both hardware classes,
+confirms the intended receiver locally, verifies the correct association when both
+services exist (or the legacy RAOP-only result), and investigates missing, duplicate or
+incorrect merges separately from authentication and audible playback. Sleep-proxy
+attribution is not attempted.
+
+Focused offline report checks (no build required):
+
+```sh
+npx vitest run scripts/check-raop-discovery.test.mjs
+```
+
 ## Device information
 
 `device.deviceInfo` from `scan()` and `atv.deviceInfo` on `AppleTV` expose
