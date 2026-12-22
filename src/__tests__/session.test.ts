@@ -2,6 +2,8 @@
 import type { EventEmitter } from 'node:events';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DeviceSession, SESSION_OPERATIONS } from '../session.js';
+import { AirPlayPlaybackSession } from '../airplay-playback.js';
+import { ownPlayback } from '../local-playback.js';
 import { MRPMessage, MessageType } from '../mrp/messages.js';
 import { Key, PowerState } from '../appletv.js';
 import type { DiscoveredDeviceInfo } from '../discovery.js';
