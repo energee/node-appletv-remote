@@ -62,6 +62,20 @@ describe('Companion text input', () => {
     expect(operations(sent)).toEqual([]);
   });
 
+  it.each(['', '秘密\n😀'])('reads focused text %j without any edit', async text => {
+    const { atv, sent } = companion(text);
+    await expect(atv.getText()).resolves.toBe(text);
+    expect(operations(sent)).toEqual([]);
+  });
+
+  it('refreshes focus and rejects a read after focus was lost', async () => {
+    const { atv, sent } = companion(null);
+    atv.textFocusState = 'focused' as typeof atv.textFocusState;
+    await expect(atv.getText()).rejects.toThrow('No text field is focused');
+    expect(sent.map(([id]) => id)).toEqual(['_tiStop', '_tiStart']);
+    expect(operations(sent)).toEqual([]);
+  });
+
   it('rejects when no text field is focused instead of reporting success', async () => {
     const { atv, sent } = companion(null);
     await expect(atv.setText('x')).rejects.toThrow('No text field is focused');

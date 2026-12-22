@@ -34,6 +34,7 @@ atv volume 40 [deviceId]          # absolute volume, 0..100, when advertised
 atv text set "search words" [deviceId]  # prints the new text; fails if no field is focused
 atv text append " more" [deviceId]
 atv text clear [deviceId]
+atv text get [deviceId]           # read the focused field without changing it
 atv text focus [deviceId]         # focused, unfocused, or unknown
 atv app list [deviceId]           # tab-separated bundle ID and name
 atv app launch com.netflix.Netflix [deviceId] # bundle ID or URL / URL scheme
@@ -166,6 +167,7 @@ Action rows include every supported alias/subcommand; request rejection produces
 | `app launch`, `account switch` | `{"acknowledged":true}` |
 | `power` | `{"value":"on","acknowledged":true}` (`on`, `off`, `unknown`) |
 | `text focus` | `{"value":"unfocused","acknowledged":true}` (`focused`, `unfocused`, `unknown`) |
+| `text get` | `{"value":"search words","acknowledged":true}` (empty focused field is `""`) |
 | `text set`, `text append`, `text clear` | `{"value":"resulting text","acknowledged":false}` (`clear` returns an empty string) |
 
 Watch records have `type: "event"` and the event name in `command`. State sources
@@ -316,7 +318,7 @@ Numeric values must be finite decimal numbers in the documented range. Required 
 Two CLI timing knobs guard HID keys, which the Apple TV never acknowledges. Set either to `0` for faster one-shot commands:
 
 - `ATV_SETTLE_MS` (default 500): pause after the MRP handshake before sending anything, for every MRP command (a request sent before the device is ready may be dropped; for a query that would mean waiting out its 10 s timeout). Companion-only commands do not use it. The library defaults to `0`; opt in with `atv.connect(credentials, { settleMs: 500 })`.
-- `ATV_POST_SEND_MS` (default 1000): pause after a one-shot key/playback/text/volume/Companion-button/click/swipe/app-launch/account-switch operation, before disconnecting. Read-only queries (`power`, `text focus`, `app list`, `account list`, `state`, `queue`, `artwork`) and `output` commands (which wait for the TV to report the new group) disconnect as soon as their reply arrives. `dmap` commands are HTTP request/response and never wait.
+- `ATV_POST_SEND_MS` (default 1000): pause after a one-shot key/playback/text/volume/Companion-button/click/swipe/app-launch/account-switch operation, before disconnecting. Read-only queries (`power`, `text get`, `text focus`, `app list`, `account list`, `state`, `queue`, `artwork`) and `output` commands (which wait for the TV to report the new group) disconnect as soon as their reply arrives. `dmap` commands are HTTP request/response and never wait.
 
 ```
 $ atv state
