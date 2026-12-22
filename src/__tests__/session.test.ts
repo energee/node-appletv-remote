@@ -99,14 +99,44 @@ beforeEach(() => {
 });
 
 describe('operation policy', () => {
-  it('sends an actual MRP toggle', async () => {
+  it('ends only the matching AirPlay owner even when the app omits Stop', async () => {
+    const session = new DeviceSession(device, { credentials: { airplay: keys } });
+    const owner = new AirPlayPlaybackSession(device.address, device.port, keys);
+    const close = vi.spyOn(owner, 'close');
+    await session.connect();
+    const release = ownPlayback(keys.serverLTPK, owner);
+    try {
+      const select = (bundleIdentifier: string) => {
+        const client = { bundleIdentifier };
+        state.mrp[0].emit('mrp-message', { type: MessageType.SetState, '.setStateMessage': {
+          playerPath: { client, player: { identifier: 'MediaRemote-DefaultPlayer' } },
+          nowPlayingInfo: { title: 'Video' }, supportedCommands: { supportedCommands: [] },
+        } });
+        state.mrp[0].emit('mrp-message', { type: MessageType.SetNowPlayingClient, '.setNowPlayingClientMessage': { client } });
+      };
+      select('another.app');
+      await expect(session.execute('stop')).rejects.toThrow('No usable control transport');
+      expect(close).not.toHaveBeenCalled();
+      select('com.apple.TVAirPlay');
+      expect(session.featureAvailability('stop')).toBe('supported');
+      await session.execute('stop');
+      expect(close).toHaveBeenCalledOnce();
+      expect(state.mrp[0].bytes).toHaveLength(0);
+      release();
+      expect(session.featureAvailability('stop')).toBe('unsupported');
+    } finally { release(); await session.close(); }
+  });
+
+  it('sends an actual MRP toggle and retains stop for an external player', async () => {
     const session = new DeviceSession(device, { credentials: { airplay: keys } });
     await session.connect();
     try {
       await session.sendKeyCommand(Key.PlayPause);
+      await session.execute('stop');
       const commands = await Promise.all(state.mrp[0].bytes.map(bytes => MRPMessage.decode(bytes)));
       expect(commands).toMatchObject([
         { '.sendCommandMessage': { command: 3 } },
+        { '.sendCommandMessage': { command: 4 } },
       ]);
     } finally { await session.close(); }
   });
