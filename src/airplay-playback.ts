@@ -486,8 +486,10 @@ export class AirPlayPlaybackSession extends EventEmitter<{ close: [error?: Error
   }
 
   private closeLocalFile(): void {
-    this.localFile?.close()?.catch(error => { this.failure ??= error; });
+    if (!this.localFile) return;
+    this.cleanup = this.localFile.close();
     this.localFile = undefined;
+    void this.cleanup.catch(error => { this.failure ??= error; });
   }
 
   /** Stop by closing the dedicated connection; idempotent. */

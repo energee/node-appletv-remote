@@ -128,6 +128,22 @@ it('closes playback if reporting a pushed state fails during an unanswered statu
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it('waits for asynchronous media cleanup and redacts private filesystem failures', async () => {
+  const playback = session();
+  let rejectCleanup!: (error: Error) => void;
+  vi.mocked(playback.close).mockImplementation(() => new Promise<void>((_, reject) => { rejectCleanup = reject; }));
+  vi.mocked(playback.getStatus).mockResolvedValue({ state: 'playing' });
+  const pending = runMediaPlayback(args(), async () => playback, vi.fn());
+  const failure = expect(pending).rejects.toMatchObject({
+    message: 'Playback cleanup failed', code: 'playback_failed', observedPlayback: true,
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  Object.assign(playback, { state: 'stopped' });
+  await vi.advanceTimersByTimeAsync(500);
+  rejectCleanup(new Error('Failed to remove /private/movie'));
+  await failure;
+});
+
 it('cleans up a disconnected receiver after observed playback', async () => {
   const playback = session();
   vi.mocked(playback.getStatus).mockResolvedValueOnce({ state: 'playing' }).mockRejectedValue(new Error('connection closed'));
