@@ -132,6 +132,24 @@ describe('current-item artwork', () => {
     } finally { await atv.close(); }
   });
 
+  it.each([[160, 0, 160, 160], [0, 180, 180, 180], [200, 150, 200, 150]])(
+    'requests a usable MRP bounding box for %i by %i', async (width, height, expectedWidth, expectedHeight) => {
+      const atv = new AppleTV({ name: 'test', address: '192.0.2.1', port: 7000, deviceId: 'device', model: 'AppleTV6,2' });
+      const internals = atv as unknown as { connection: { close(): void }; handleMRPMessage(message: Record<string, unknown>): void };
+      internals.connection = { close: vi.fn() };
+      vi.spyOn(atv, 'requestPlaybackQueue').mockImplementation(async options => {
+        const valid = options?.artworkWidth === expectedWidth && options.artworkHeight === expectedHeight;
+        const response = { type: MessageType.SetState, '.setStateMessage': { playbackQueue: {
+          contentItems: [{ identifier: 'current', artworkData: valid ? png() : undefined }],
+        } } };
+        internals.handleMRPMessage(response);
+        return response;
+      });
+      try { expect(await atv.requestArtwork(width, height)).toEqual(png()); }
+      finally { await atv.close(); }
+    },
+  );
+
   it('integrates Buffer compatibility, queue-item changes and disconnect invalidation', async () => {
     const atv = new AppleTV({ name: 'test', address: '192.0.2.1', port: 7000, deviceId: 'device', model: 'AppleTV6,2' });
     // Inject the transport boundary without opening a physical device connection.

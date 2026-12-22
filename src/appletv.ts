@@ -862,8 +862,9 @@ export class AppleTV extends EventEmitter {
         location: this.playerState.currentItemLocation,
         length: 1,
         includeMetadata: true,
-        artworkWidth: width,
-        artworkHeight: height,
+        // tvOS 26.6.1 returns no artwork for a one-sided zero. Give MRP a square bound.
+        artworkWidth: width || height,
+        artworkHeight: height || width,
       });
       const state = response['.setStateMessage'] as {
         playbackQueue?: { location?: number };

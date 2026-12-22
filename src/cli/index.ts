@@ -706,7 +706,7 @@ function help(): void {
   atv watch [device]                Stream normalized state until interrupted
   atv remote | state | queue | messages | keyboard | companion-test [device]
   atv artwork [device] [output.jpg] [--width <pixels>] [--height <pixels>]
-                                       Positive integer hints; one dimension leaves the other automatic
+                                       Positive integer hints; one dimension sets both MRP bounds
   atv help | --help | -h
 
 Remote keys (provider-dependent): ${COMMAND_NAMES.join(', ')}

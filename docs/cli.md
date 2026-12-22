@@ -13,7 +13,7 @@ atv remote [deviceId]             # interactive remote; type `help` for commands
 atv state [deviceId]              # what's playing
 atv queue [deviceId]              # playback queue
 atv artwork [deviceId] [out.jpg] [--width <pixels>] [--height <pixels>]
-atv artwork living-room cover.jpg --width 800  # height chosen by receiver
+atv artwork living-room cover.jpg --width 800  # MRP requests an 800x800 bound
 atv artwork --height 480 living-room cover.jpg
 atv --json artwork living-room cover.jpg --width 800 --height 600
 atv messages [deviceId]           # stream raw MRP messages until Ctrl+C
@@ -64,9 +64,9 @@ atv raop-stream 192.168.1.20 track.flac --device "Family Room" # existing AirPla
 With no size options, `atv artwork [deviceId] [out.jpg]` still requests 600x600
 and writes `artwork.jpg` by default. `--width` and `--height` accept positive,
 safe decimal integers (also `--width=800`). Options may precede or follow the
-existing device/output positionals. With only width, height is sent as `0`;
-with only height, width is `0`. Both MRP and DMAP use `0` to let the receiver
-choose that dimension. These are hints: receivers/apps can ignore them, and
+existing device/output positionals. With one dimension, MRP uses that value
+for both bounds because tvOS 26.6.1 returned no image for a one-sided zero.
+DMAP sends `0` for the omitted side. These are hints: receivers/apps can ignore them, and
 the file is neither resized nor converted to match its extension.
 Duplicate options, unknown flags and invalid dimensions fail before discovery
 or connection. Use `--` before a positional filename that begins with `-`.
