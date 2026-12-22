@@ -55,6 +55,53 @@ you only have discovery data. Use `fetchPowerState()` on an authenticated
 connection for the receiver's reported state; `Off` does not identify who
 answered the DNS query.
 
+### Headless multi-service setup
+
+```ts
+import { scan, FileStorage, planSetup, setupDevice } from 'node-appletv-remote';
+
+const devices = await scan();
+const device = devices.find(d => d.deviceId === selectedDeviceId);
+if (!device) throw new Error('Selected device not found');
+const store = new FileStorage('/private/path/atv.json');
+await store.load();
+const plan = planSetup(device, store);
+const result = await setupDevice({
+  device, store, signal: cancellation.signal,
+  decide: async step => approvedProtocols.includes(step.protocol) ? 'pair' : 'skip',
+  pin: async (step, request) => {
+    if (request.direction === 'enter-on-device') {
+      await showPinOnYourUI(request.pin); // DMAP: enter this PIN on the TV
+      return undefined;
+    }
+    return askPinInYourUI(step.protocol); // enter the TV's PIN in your application
+  },
+});
+```
+
+The caller selects a device and approves each missing service, including optional or
+unknown policies. Existing credentials are verified, never automatically replaced;
+disabled/unsupported services are skipped. Credentials stay separate by protocol.
+AirPlay and Companion use read-only pair-verify, standalone MRP opens an authenticated
+session, and DMAP logs in without issuing playback/control commands. New DMAP pairing
+requires `localAddress` (this controller's IPv4); verifying saved DMAP credentials
+does not. Legacy RAOP PIN pairing returns a seed and
+is reported `paired-unverified`; AirPlay 2 RAOP uses AirPlay HAP setup instead.
+
+No storage is opened implicitly. Supply an already loaded `store` to save verified
+services one at a time, or receive secrets via `onCredentials` without persistence.
+A later failure produces `partial` without rolling back earlier successful services.
+A failed verification or save preserves prior credentials; save failure also restores
+in-memory state. A failed existing credential is reported, not erased or silently
+re-paired. `onProgress` and results contain no PINs, keys or raw transport errors.
+
+Abort via `signal`, or return `cancel` from `decide`. Remaining services become
+`cancelled`; active transports are closed and late UI responses cannot save anything.
+A save already started is allowed to finish; cancellation cannot undo a committed
+service. Every service closes its driver, including failures. `driver` supports custom
+transports with the same cleanup/verification contract. Never log `onCredentials`
+values or PIN callback arguments.
+
 ### Advertised pairing policy
 
 `device.services` contains independent `airplay`, `raop`, `companion`, `mrp` and
