@@ -1,6 +1,7 @@
 import type { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { parseTargets, TargetedMdns, type TargetedService } from '../targeted-mdns.js';
+import { associateBonjourMetadata } from '../bonjour-metadata.js';
 
 const wire = vi.hoisted(() => ({ sockets: [] as EventEmitter[], sent: [] as Buffer[], closed: 0 }));
 vi.mock('node:dgram', async () => {
@@ -61,6 +62,28 @@ it.each([false, true])('handles TXT-only, out-of-order, expiry and rediscovery (
   const sent = wire.sent.length;
   await vi.advanceTimersByTimeAsync(2000);
   expect(wire.sent).toHaveLength(sent);
+});
+
+it.each([false, true])('associates metadata through resolved addresses with different hostnames (multicast: %s)', async multicast => {
+  const services: TargetedService[] = [];
+  const resolver = multicast ? TargetedMdns.browseMetadata(service => services.push(service), error => { throw error; }) :
+    new TargetedMdns(parseTargets(['192.0.2.8']), service => services.push(service), error => { throw error; });
+  try {
+    await resolver.start();
+    const socket = wire.sockets[0];
+    socket.emit('message', packet(
+      txt(owner, 'model=AppleTV6,2'),
+      record(owner, 33, Buffer.concat([Buffer.alloc(6), name('metadata.local')])),
+      record('metadata.local', 1, Buffer.from([192, 0, 2, 8])),
+    ), { address: '192.0.2.8' });
+    const service = services.at(-1)!;
+    expect(associateBonjourMetadata([{ ...service, details: { model: service.txt.model } }],
+      [[{ host: 'airplay.local', addresses: ['192.0.2.8'] }]], 0)).toEqual([{ model: 'AppleTV6,2' }]);
+    socket.emit('message', packet(record('metadata.local', 1, Buffer.from([192, 0, 2, 99]))), { address: '192.0.2.9' });
+    expect(services.at(-1)?.addresses).toEqual(['192.0.2.8']);
+    socket.emit('message', packet(record('metadata.local', 1, Buffer.from([192, 0, 2, 10]))), { address: '192.0.2.8' });
+    expect(services.at(-1)?.addresses).toEqual(['192.0.2.8', '192.0.2.10']);
+  } finally { resolver.close(); }
 });
 
 it('does not assemble colliding multicast owners across different senders', async () => {

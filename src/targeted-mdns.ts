@@ -209,8 +209,10 @@ export class TargetedMdns {
       record.name === SERVICE_NAMES[type] || record.name.endsWith(`.${SERVICE_NAMES[type]}`));
     if (this.metadataMulticast) {
       // Ordinary LAN mDNS traffic must not consume the bounded supplemental sender cache.
-      if (!records.some(supplemental)) return;
       let sender = this.multicastStates.get(source);
+      const knownHosts = new Set([...sender?.cache.srvs.values() ?? []].map(srv => srv.value.host));
+      if (!records.some(record => supplemental(record) ||
+        ((record.type === 1 || record.type === 28) && knownHosts.has(record.name)))) return;
       if (!sender) {
         if (this.multicastStates.size >= MAX_RECORDS) this.expireSenders();
         if (this.multicastStates.size >= MAX_RECORDS) return;
@@ -221,8 +223,16 @@ export class TargetedMdns {
     } else if (canonicalAddress(source) !== state.target.canonical) return;
     this.expire(state);
     const flushed = new Set<string>();
+    const metadataHosts = new Set<string>();
+    if (this.metadataMulticast) {
+      for (const srv of state.cache.srvs.values()) metadataHosts.add(srv.value.host);
+      for (const record of records) {
+        if (supplemental(record) && record.type === 33 && isSrv(record.data)) metadataHosts.add(record.data.host);
+      }
+    }
     for (const record of records) {
-      if (!this.metadataMulticast || supplemental(record)) this.store(state, record, flushed);
+      const metadataAddress = (record.type === 1 || record.type === 28) && metadataHosts.has(record.name);
+      if (!this.metadataMulticast || supplemental(record) || metadataAddress) this.store(state, record, flushed);
     }
     this.emit(state);
   }
@@ -306,10 +316,13 @@ export class TargetedMdns {
       if (!instance.endsWith(suffix)) continue;
       const srv = state.cache.srvs.get(instance);
       const ptr = state.cache.ptrs.get(SERVICE_NAMES[type])?.get(instance);
-      const expiresAt = Math.min(txt.expires, srv?.expires ?? Infinity, ptr ?? Infinity);
+      const families = srv ? state.cache.addresses.get(srv.value.host) : undefined;
+      const addresses = [...(families?.get(1)?.entries() ?? []), ...(families?.get(28)?.entries() ?? [])];
+      const expiresAt = Math.min(txt.expires, srv?.expires ?? Infinity, ptr ?? Infinity,
+        ...addresses.map(([, address]) => address.expires));
       const service: TargetedService = {
         type, name: instance.slice(0, -suffix.length), fqdn: instance,
-        host: srv?.value.host ?? '', port: srv?.value.port ?? 0, addresses: [],
+        host: srv?.value.host ?? '', port: srv?.value.port ?? 0, addresses: addresses.map(([address]) => address),
         txt: txt.value, expiresAt, source: state.source ?? state.target.address,
       };
       const key = JSON.stringify(service);
