@@ -253,6 +253,8 @@ export class AirPlayPlaybackSession extends EventEmitter<{ close: [error?: Error
   private failure?: Error;
   private localFile?: LocalFileServer | Awaited<ReturnType<typeof openLocalHls>>;
   private cleanup: Promise<void> = Promise.resolve();
+  private pausedSeek?: { from: number; target: MediaTime };
+  private resumeGeneration = 0;
 
 
   private readonly controller: ControllerInfo;
@@ -461,6 +463,8 @@ export class AirPlayPlaybackSession extends EventEmitter<{ close: [error?: Error
       if (typeof received !== 'string' || !['loading', 'playing', 'paused', 'stopped'].includes(received)) throw new Error('Invalid playback state');
       const state = received === 'playing' || received === 'paused' ? received : 'idle';
       if (received === 'stopped') {
+        this.resumeGeneration++;
+        this.pausedSeek = undefined;
         this.pushedState = 'stopped';
         this.closeLocalFile();
         queueMicrotask(() => this.emit('end'));
@@ -485,7 +489,16 @@ export class AirPlayPlaybackSession extends EventEmitter<{ close: [error?: Error
     else if (event.type === 'playbackState' && typeof event.name === 'string') {
       if (event.name !== 'playing') this.resumeGeneration++;
       this.pushedState = event.name;
-      if (event.name === 'stopped') { this.closeLocalFile(); queueMicrotask(() => this.emit('end')); }
+      if (event.name === 'stopped') {
+        this.pausedSeek = undefined;
+        this.closeLocalFile();
+        queueMicrotask(() => this.emit('end'));
+      }
+      if (event.name === 'playing' && this.pausedSeek) {
+        const { from, target } = this.pausedSeek;
+        this.pausedSeek = undefined;
+        void this.checkResume(from, target).catch(error => this.fail(error));
+      }
       if (event.name === 'playing' || event.name === 'paused') {
         this.playbackStarted = true;
         this.startupWaiter?.resolve();
