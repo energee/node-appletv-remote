@@ -13,6 +13,7 @@ import bplistCreator from 'bplist-creator';
 import { parseBuffer } from 'bplist-parser';
 import { connectSocket, hostForURL, parseHTTPMessage, type ParsedHTTP } from './connection.js';
 import { openLocalHls } from './local-hls.js';
+import { ownPlayback } from './local-playback.js';
 import { PairVerify } from './auth/pair-verify.js';
 import type { HAPCredentials } from './auth/types.js';
 import { controllerInfo, type ControllerInfo } from './controller.js';
@@ -255,6 +256,7 @@ export class AirPlayPlaybackSession extends EventEmitter<{ close: [error?: Error
   private cleanup: Promise<void> = Promise.resolve();
   private pausedSeek?: { from: number; target: MediaTime };
   private resumeGeneration = 0;
+  private releaseOwner?: () => void;
 
 
   private readonly controller: ControllerInfo;
@@ -462,14 +464,16 @@ export class AirPlayPlaybackSession extends EventEmitter<{ close: [error?: Error
       const received = info.playbackState ?? 'loading';
       if (typeof received !== 'string' || !['loading', 'playing', 'paused', 'stopped'].includes(received)) throw new Error('Invalid playback state');
       const state = received === 'playing' || received === 'paused' ? received : 'idle';
-      if (received === 'stopped') {
-        this.resumeGeneration++;
-        this.pausedSeek = undefined;
-        this.pushedState = 'stopped';
-        this.closeLocalFile();
-        queueMicrotask(() => this.emit('end'));
-      }
       if (info.rate !== undefined && (typeof info.rate !== 'number' || !Number.isFinite(info.rate))) throw new Error('Invalid playback rate');
+      if (received === 'stopped') {
+        this.pushedState = 'stopped';
+        this.endItem();
+      } else if (state !== 'idle' && !this.closed && this.pushedState !== 'stopped') {
+        // Some receivers confirm playback only in a playbackInfo response.
+        this.releaseOwner ??= ownPlayback(this.credentials.serverLTPK, this);
+        this.playbackStarted = true;
+        this.startupWaiter?.resolve();
+      }
       return { state, duration: cmTime(info.duration), position: cmTime(info.position), rate: info.rate as number | undefined };
     } catch (error) { this.fail(error as Error); throw error; }
     finally { this.infoWaiters.delete(messageID); }
@@ -487,19 +491,18 @@ export class AirPlayPlaybackSession extends EventEmitter<{ close: [error?: Error
       this.fail(new Error(`Playback error ${error?.code ?? 'unknown'} (${error?.domain ?? 'unknown domain'})`));
     }
     else if (event.type === 'playbackState' && typeof event.name === 'string') {
+      // This sender owns one item. A late event cannot revive a finished queue.
+      if (this.closed || this.pushedState === 'stopped') return;
       if (event.name !== 'playing') this.resumeGeneration++;
       this.pushedState = event.name;
-      if (event.name === 'stopped') {
-        this.pausedSeek = undefined;
-        this.closeLocalFile();
-        queueMicrotask(() => this.emit('end'));
-      }
+      if (event.name === 'stopped') this.endItem();
       if (event.name === 'playing' && this.pausedSeek) {
         const { from, target } = this.pausedSeek;
         this.pausedSeek = undefined;
         void this.checkResume(from, target).catch(error => this.fail(error));
       }
       if (event.name === 'playing' || event.name === 'paused') {
+        this.releaseOwner ??= ownPlayback(this.credentials.serverLTPK, this);
         this.playbackStarted = true;
         this.startupWaiter?.resolve();
       } else if (event.name === 'stopped' && this.startupWaiter) {
@@ -521,6 +524,15 @@ export class AirPlayPlaybackSession extends EventEmitter<{ close: [error?: Error
     void this.cleanup.catch(error => { this.failure ??= error; });
   }
 
+  private endItem(): void {
+    this.releaseOwner?.();
+    this.releaseOwner = undefined;
+    this.resumeGeneration++;
+    this.pausedSeek = undefined;
+    this.closeLocalFile();
+    if (!this.closed) queueMicrotask(() => this.emit('end'));
+  }
+
   /** Stop by closing the dedicated connection; idempotent. */
   close(): Promise<void> {
     if (this.closed) return this.cleanup;
@@ -534,7 +546,7 @@ export class AirPlayPlaybackSession extends EventEmitter<{ close: [error?: Error
     this.startupWaiter?.reject(reason);
     for (const waiter of this.infoWaiters.values()) waiter.reject(reason);
     this.infoWaiters.clear();
-    this.closeLocalFile();
+    this.endItem();
     this.socket?.destroy(); this.events?.destroy();
     this.socket = undefined; this.events = undefined;
     this.cancelTimingBind?.(); this.cancelTimingBind = undefined;

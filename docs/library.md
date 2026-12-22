@@ -486,7 +486,10 @@ wait for the reply carrying the request's identifier (5 s timeout; matched by id
 Nonzero `sendError` rejects with both numeric codes; handler status is diagnostic
 context, not an independent rejection gate. Explicit
 nonzero envelope `errorCode` also rejects; an absent `sendError` or an absent
-`SendCommandResult` extension both count as success (NoError). HID keys (including `playPause`) only report successful writes, not
+`SendCommandResult` extension both count as success (NoError). A single `playPause` tap
+uses MRP TogglePlayPause. For a locally owned AirPlay video on the same authenticated
+receiver, Companion-only toggle reads the sender's status and issues Play or Pause.
+HID keys (including double taps and holds) only report successful writes, not
 device acknowledgments. Correct concurrent result matching depends on the MRP
 transport's request correlation.
 
