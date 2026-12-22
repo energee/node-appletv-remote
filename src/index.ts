@@ -68,6 +68,7 @@ export type { LegacyAirPlayPlaybackOptions } from './legacy-airplay-playback.js'
 /** One-shot PCM audio streaming to legacy RAOP receivers or AirPlay 2 realtime receivers with HAP credentials or eligible session-only transient pairing (experimental, #22). */
 export { RaopStream } from './raop/stream.js';
 export type { RaopMetadata, RaopStreamOptions, RaopPcmSource } from './raop/stream.js';
+export type { LegacyDigestEvidence } from './raop/digest.js';
 /** Validate a PCM16 stereo 44.1 kHz WAV Readable and yield its audio payload as a RaopStream source. */
 export { wavPcm } from './raop/wav.js';
 /** Extract finite local-file tags, bounded embedded JPEG artwork, and duration for RAOP options. */

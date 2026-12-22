@@ -248,6 +248,16 @@ authentication rejection, not proof that the password is wrong. Unsupported algo
 qop, charset, stale challenges, duplicate parameters or multiple challenges reject.
 No later action is retried, and passwords/challenges are not persisted or logged.
 Digest does not encrypt legacy audio or control: use only on a trusted LAN.
+
+For a hardware report, pass `onLegacyDigestChallenge` in the same `stream` options
+as the password. It receives only `{ scheme, algorithm, qop, opaque }` after validation,
+before the single retry. `implicit-MD5` means no algorithm parameter was sent;
+`opaque` indicates presence, never its value. Realm and nonce are always required.
+No callback means no **supported** challenge was observed, not that a password
+was accepted. An exception from the callback stops the attempt before authorization.
+Report the model, firmware, advertised password requirement, this summary, and
+audibility and teardown separately. Never post headers, credentials or raw TXT.
+
 This path has independent RFC 2069 vectors and an authenticated, paced PCM loopback
 smoke; audible interoperability and sanitized challenge capture on a compatible physical
 receiver remain unverified (#81). The [legacy trace](https://nto.github.io/AirPlay.html#7-password-protection)
