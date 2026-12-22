@@ -20,7 +20,7 @@ import { encodeDmap } from '../dmap/codec.js';
 import type { HAPSession } from '../util/hap-session.js';
 import type { HAPCredentials } from '../auth/types.js';
 
-/** Finite raw PCM chunks; streamed chunks are Buffers of at most 65,536 bytes. */
+/** Raw PCM chunks; finite by default, or explicitly live via openRaopRadio. Chunks are at most 65,536 bytes. */
 export type RaopPcmSource = Buffer | AsyncIterable<Buffer>;
 
 export interface RaopMetadata {
@@ -262,7 +262,7 @@ export class RaopStream extends EventEmitter<{ nowPlaying: [snapshot: RaopNowPla
     }
   }
   /**
-   * Own a finite PCM16LE stereo source after synchronous validation. Streamed chunks must be
+   * Own a PCM16LE stereo source after synchronous validation. Streamed chunks must be
    * nonempty Buffers <= 65536 bytes; only total EOF length must align to four-byte stereo frames.
    * Pulls follow packet pacing. Destroy Readables/request iterator return on exit; arbitrary
    * producer next/return promises are observed, not awaited after cancellation.
