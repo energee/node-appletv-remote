@@ -4,6 +4,8 @@
  */
 
 export { scan } from './discovery.js';
+export { servicePolicy } from './service-policy.js';
+export type { ServicePolicy, ServiceProtocol, PairingRequirement, PasswordRequirement } from './service-policy.js';
 export { AppleTV, Key, TextInputActionType, ShuffleState, RepeatState, PowerState, KeyboardFocusState, TouchAction, INPUT_ACTIONS } from './appletv.js';
 export type { KeyboardInfo, TextInputEvent, CompanionEvent, App, UserAccount, ConnectOptions, Feature, FeatureAvailability, InputAction, OutputDevice } from './appletv.js';
 export type { PowerWaitOptions } from './power-wait.js';

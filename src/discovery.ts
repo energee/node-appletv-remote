@@ -9,6 +9,7 @@ import { Bonjour, type Service } from 'bonjour-service';
 import { parseTargets, TargetedMdns } from './targeted-mdns.js';
 import type { TargetedService } from './targeted-mdns.js';
 import { isIP } from 'node:net';
+import { servicePolicy, type ServicePolicy, type ServiceProtocol } from './service-policy.js';
 
 /** Fields this library reads from an `_airplay._tcp` TXT record. */
 export interface AirPlayTxtRecord {
@@ -66,6 +67,8 @@ export interface DiscoveredDeviceInfo {
   raopAddress?: string;
   /** RAOP TXT record with lower-cased keys, as RaopStream expects. */
   raopTxt?: Readonly<Record<string, string>>;
+  /** Advertised access policy per service, separate from saved credentials. */
+  services?: Partial<Record<ServiceProtocol, ServicePolicy>>;
 }
 
 /** An Apple TV found by scan(). */
@@ -97,6 +100,8 @@ export class DiscoveredDevice {
   raopAddress?: string;
   /** RAOP TXT record with lower-cased keys, as RaopStream expects. */
   raopTxt?: Readonly<Record<string, string>>;
+  /** Advertised access policy per service, separate from saved credentials. */
+  services?: Partial<Record<ServiceProtocol, ServicePolicy>>;
 
   constructor(info: DiscoveredDeviceInfo) {
     this.name = info.name;
@@ -116,6 +121,7 @@ export class DiscoveredDevice {
     this.raopPort = info.raopPort;
     this.raopAddress = info.raopAddress;
     this.raopTxt = info.raopTxt;
+    this.services = info.services;
   }
 
   /** `name (address:port) [model]`. */
@@ -239,6 +245,8 @@ export async function scan(options: ScanOptions = {}): Promise<DiscoveredDevice[
           companionPort: companion?.service.port, companionAddress: sharedAddress(companion),
           mrpPort: mrp?.service.port, mrpAddress: sharedAddress(mrp),
           mrpEnabled: mrp ? !(build >= 19) : undefined,
+          services: Object.fromEntries(([['airplay', airplay], ['raop', raop], ['companion', companion], ['mrp', mrp], ['dmap', dmap]] as const)
+            .flatMap(([protocol, record]) => record ? [[protocol, servicePolicy(protocol, record.txt, protocol === 'mrp' ? (Number.isFinite(build) ? build < 19 : 'unknown') : 'unknown')]] : [])),
           airplayPsi: airplay?.txt.psi,
           raopPort: raop?.service.port, raopAddress: sharedAddress(raop), raopTxt: raop?.txt,
         });
