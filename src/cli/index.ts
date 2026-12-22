@@ -1353,8 +1353,8 @@ export async function main(argv: string[], jsonInternal = false, context?: JsonO
     }
     case 'settings': return cmdSettings(args, jsonInternal);
     case 'unpair': return cmdUnpair(args, jsonInternal);
-    case 'play-url': {
-      const playback = mediaArguments(args);
+    case 'play-url': case 'play-file': {
+      const playback = mediaArguments(args, cmd === 'play-file' ? 'file' : 'url');
       let selectedId: string | undefined;
       const result = await runMediaPlayback(playback, async signal => {
         const record = await loadRecord(playback.device, 'airplay');
