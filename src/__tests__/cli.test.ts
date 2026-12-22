@@ -7,7 +7,10 @@ vi.mock('node:fs', () => ({ realpathSync: (path: string) => path, existsSync: vi
 vi.mock('node:fs/promises', () => ({ readFile: async () => JSON.stringify({ version: 1, devices: [{ key: 'device', aliases: ['device'], credentials: { airplay: { clientId: 'client', clientLTSK: 'a'.repeat(64), clientLTPK: 'b'.repeat(64), serverLTPK: 'c'.repeat(64), serverId: 'server' }, companion: { clientId: 'companion', clientLTSK: 'd'.repeat(64), clientLTPK: 'e'.repeat(64), serverLTPK: 'f'.repeat(64), serverId: 'server' }, dmap: { guid: '0x0123456789ABCDEF' } }, hints: { name: 'Living Room' } }] }), mkdir: async () => {}, writeFile: async () => {}, chmod: async () => {}, rename: async () => {}, rm: async () => {} }));
 vi.mock('../discovery.js', () => ({ scan: vi.fn() }));
 import { main as run } from '../cli/index.js';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import type * as FileSystem from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { scan } from '../discovery.js';
 
 
@@ -62,6 +65,67 @@ describe('CLI timing defaults', () => {
 });
 
 describe('CLI operations', () => {
+  it.each([
+    [[], 600, 600],
+    [['--width', '800'], 800, 0],
+    [['--height', '450'], 0, 450],
+    [['--width', '800', '--height', '450'], 800, 450],
+    [['--height=450', '--width=800'], 800, 450],
+  ] as const)('requests artwork size hints for %j', async (flags, width, height) => {
+    const artwork = vi.spyOn(AppleTV.prototype, 'requestArtwork').mockResolvedValue(Buffer.from('image'));
+    await run(['artwork', ...flags, 'device', 'cover.jpg']);
+    expect(artwork).toHaveBeenCalledWith(width, height);
+    expect(writeFileSync).toHaveBeenCalledWith('cover.jpg', Buffer.from('image'));
+    expect(AppleTV.prototype.close).toHaveBeenCalledOnce();
+  });
+  it.each([
+    ['--width'], ['--height='], ['--width', '0'], ['--height', '-1'],
+    ['--width', '1.5'], ['--width', '1e2'], ['--height', 'NaN'], ['--height', 'Infinity'],
+    ['--width', '9007199254740992'], ['--width', '5px'], ['--height', ' '],
+    ['--width', '800', '--width', '900'], ['--unknown', '800'], ['device', 'file', 'extra'],
+  ])('rejects artwork flags %j before credentials or discovery', async (...flags) => {
+    await expect(run(['artwork', ...flags])).rejects.toThrow();
+    expect(scan).not.toHaveBeenCalled();
+    expect(readFileSync).not.toHaveBeenCalled();
+    expect(AppleTV.prototype.connect).not.toHaveBeenCalled();
+    expect(writeFileSync).not.toHaveBeenCalled();
+  });
+  it('keeps the default file and accepts options after positionals or escaped filenames', async () => {
+    const artwork = vi.spyOn(AppleTV.prototype, 'requestArtwork').mockResolvedValue(Buffer.from('image'));
+    await run(['artwork', 'device', '--height', '300']);
+    expect(artwork).toHaveBeenLastCalledWith(0, 300);
+    expect(writeFileSync).toHaveBeenLastCalledWith('artwork.jpg', Buffer.from('image'));
+    await run(['artwork', 'device', '--width', '700', '--', '-cover.jpg']);
+    expect(artwork).toHaveBeenLastCalledWith(700, 0);
+    expect(writeFileSync).toHaveBeenLastCalledWith('-cover.jpg', Buffer.from('image'));
+  });
+  it('leaves an existing output intact for missing/empty artwork and replaces it on success', async () => {
+    const fs = await vi.importActual<typeof FileSystem>('node:fs');
+    const directory = fs.mkdtempSync(join(tmpdir(), 'atv-artwork-'));
+    const filename = join(directory, 'existing.jpg');
+    fs.writeFileSync(filename, 'existing cover');
+    const artwork = vi.spyOn(AppleTV.prototype, 'requestArtwork').mockResolvedValueOnce(null).mockResolvedValueOnce(Buffer.alloc(0)).mockResolvedValueOnce(Buffer.from('new cover'));
+    try {
+      await run(['artwork', 'device', filename]);
+      await run(['artwork', 'device', filename, '--width', '800']);
+      expect(fs.readFileSync(filename, 'utf8')).toBe('existing cover');
+      expect(writeFileSync).not.toHaveBeenCalled();
+      expect(console.log).toHaveBeenCalledWith('No artwork available.');
+      vi.mocked(writeFileSync).mockImplementationOnce(fs.writeFileSync);
+      await run(['artwork', 'device', filename, '--height', '400']);
+      expect(fs.readFileSync(filename, 'utf8')).toBe('new cover');
+      expect(artwork).toHaveBeenCalledTimes(3);
+    } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+  });
+  it('does not write when the artwork query fails, and propagates write errors while closing', async () => {
+    const artwork = vi.spyOn(AppleTV.prototype, 'requestArtwork').mockRejectedValueOnce(new Error('query failed')).mockResolvedValue(Buffer.from('image'));
+    await expect(run(['artwork', 'device', 'existing.jpg'])).rejects.toThrow('query failed');
+    expect(writeFileSync).not.toHaveBeenCalled();
+    vi.mocked(writeFileSync).mockImplementationOnce(() => { throw new Error('write failed'); });
+    await expect(run(['artwork', 'device', 'existing.jpg'])).rejects.toThrow('write failed');
+    expect(artwork).toHaveBeenCalledTimes(2);
+    expect(AppleTV.prototype.close).toHaveBeenCalledTimes(2);
+  });
   it.each([PlaybackState.Playing, PlaybackState.Paused, PlaybackState.Interrupted])('preserves metadata-free normalized playback state %s', async state => {
     const info = new NowPlayingInfo({ hasPlayback: false, playbackState: state }, {});
     vi.spyOn(AppleTV.prototype, 'getNowPlaying').mockResolvedValue(info);

@@ -14,7 +14,10 @@ atv command up doubleTap [deviceId]  # action: singleTap (default), doubleTap, h
 atv remote [deviceId]             # interactive remote; type `help` for commands
 atv state [deviceId]              # what's playing
 atv queue [deviceId]              # playback queue
-atv artwork [deviceId] [out.jpg]  # save current artwork
+atv artwork [deviceId] [out.jpg] [--width <pixels>] [--height <pixels>]
+atv artwork living-room cover.jpg --width 800  # MRP requests an 800x800 bound
+atv artwork --height 480 living-room cover.jpg
+atv --json artwork living-room cover.jpg --width 800 --height 600
 atv messages [deviceId]           # stream raw MRP messages until Ctrl+C
 atv keyboard [deviceId]           # stream keyboard/text events
 atv --help                       # complete syntax and available keys
@@ -261,7 +264,8 @@ Action rows include every supported alias/subcommand; request rejection produces
 | `state` | `{"hasPlayback":true,"playerIdentifier":null,"title":"Song","artist":null,"album":null,"genre":null,"duration":null,"elapsedTime":0,"playbackRate":0,"playbackState":"paused","appDisplayName":null,"appBundleIdentifier":null}` |
 | Additional `state` / normalized `playback` metadata | `{"mediaType":"video","mediaSubType":null,"seriesName":"Series","seasonNumber":0,"episodeNumber":0,"contentIdentifier":null,"uniqueIdentifier":"123","iTunesStoreIdentifier":"9223372036854775807","iTunesStoreSubscriptionIdentifier":null,"iTunesStoreArtistIdentifier":null,"iTunesStoreAlbumIdentifier":null,"shuffleState":"off","repeatState":"all"}` |
 | `queue` | `{"items":[{"id":"track","title":"Song","artist":"Artist","album":"Album"}]}` |
-| `artwork` | `{"path":"cover.jpg","bytes":1234,"available":true}` |
+| `artwork --width 800` | `{"path":"cover.jpg","bytes":1234,"available":true,"requested":{"width":800,"height":0}}` |
+| `artwork` (absent) | `{"available":false,"requested":{"width":600,"height":600}}` |
 | `command up`, `cmd up` | `{"command":"up","action":"singleTap","acknowledged":false}` |
 | `command play`, `command guide` (representative correlated media/Companion buttons) | `{"command":"play","action":"singleTap","acknowledged":true}` (the command field echoes the actual key) |
 | `stop`, `seek`, `skip-forward`, `skip-backward`, `shuffle`, `repeat` | `{"acknowledged":true}` |

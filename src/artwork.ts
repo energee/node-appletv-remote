@@ -4,7 +4,7 @@ import { downloadArtwork, validateRemoteArtworkPolicy, type RemoteArtworkPolicy 
 
 export type { RemoteArtworkPolicy } from './artwork-network.js';
 export interface ArtworkOptions {
-  /** Non-negative integer size hints; 0 leaves that dimension to the receiver. Defaults: 400x400. */
+  /** Non-negative hints; MRP uses a single positive bound for both sides if the other is 0. Defaults: 400x400. */
   width?: number;
   height?: number;
   signal?: AbortSignal;

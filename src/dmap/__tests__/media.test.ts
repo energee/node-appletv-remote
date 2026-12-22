@@ -92,13 +92,13 @@ describe('DMAP volume, seek, shuffle and repeat', () => {
 });
 
 describe('DMAP artwork', () => {
-  it('requests sized now-playing artwork and returns the raw image', async () => {
+  it.each([[200, 100], [200, 0], [0, 100]])('requests sized artwork with %s x %s hints and returns the raw image', async (width, height) => {
     const png = Buffer.from('89504e470d0a1a0a', 'hex');
     const { client, commands } = await peer(() => ({ body: png }));
-    expect(await client.requestArtwork(200, 100)).toEqual(png);
+    expect(await client.requestArtwork(width, height)).toEqual(png);
     const [request] = commands();
     expect([request.method, request.url.pathname, request.url.searchParams.get('mw'), request.url.searchParams.get('mh'), request.url.searchParams.get('session-id')])
-      .toEqual(['GET', '/ctrl-int/1/nowplayingartwork', '200', '100', '7']);
+      .toEqual(['GET', '/ctrl-int/1/nowplayingartwork', String(width), String(height), '7']);
   });
 
   it('returns null when the device has no artwork', async () => {
