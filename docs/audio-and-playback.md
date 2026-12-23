@@ -707,4 +707,77 @@ and encrypts nothing, so the trusted-LAN caveat above applies. Tests use a loopb
 receiver built on fast-srp-hap's `SrpServer` and fixed SRP vectors with leading-zero `A`
 and `S`; **legacy PIN pairing is unverified on hardware** (hardware check H3).
 
+### Operator-run legacy PIN hardware verification (#157)
+
+After building the checkout with `npm run build`, run:
+
+```sh
+node scripts/verify-legacy-pin-audio.mjs
+```
+
+This is an interactive **physical-receiver test**, not recorded hardware evidence.
+It accepts no endpoint or secret arguments and refuses redirected/non-terminal input.
+Enter the receiver's actual IPv4 address and advertised RAOP port at the hidden
+prompts. Discovery runs only after consent; it must find exactly that endpoint.
+No first-device selection, authentication fallback, retries, credential-file access,
+or writes to storage occur. mDNS is unauthenticated: verify the endpoint yourself on
+a trusted LAN. The script rejects AirPlay 2, password/ACL receivers, missing legacy
+PIN flags, and advertisements incompatible with unencrypted UDP PCM16 stereo at
+44.1 kHz before pairing.
+
+Record the physical model and software version when prompted, without names, serials,
+addresses or other identifiers. Only those operator-supplied fields, allowlisted
+codec/transport/authentication capabilities, lifecycle results, and sanitized failure
+stage/status appear in the report. PIN input is hidden; the one pairing attempt uses
+`LegacyPairSetup`, holds its seed only in memory for the two streams, and zeroes the
+returned seed on exit. This is session-local credential handling, **not** transient
+AirPlay 2 pairing: the receiver may retain a registration for the generated client.
+Remove that registration manually using the receiver's own controls if needed.
+JavaScript PIN strings cannot be guaranteed erased from runtime memory.
+
+Before **each** separately authorized stream, manually choose the intended output
+and set a safe low receiver/amplifier level. The script sends no volume commands.
+The finite, generated sample is three seconds of 440 Hz, stereo PCM with a
+-46 dBFS peak and faded edges; no files, URLs, decoders, or live sources are used.
+Low sample amplitude does not guarantee a safe acoustic level on every amplifier.
+
+The completion run waits for `stream()` to settle. The separate cancellation run
+uses a fresh sender and aborts two seconds after source progress following the
+first UDP send, rather than starting its timer during discovery/authentication.
+This permits a brief audible check despite the sender's 1.5-second latency.
+Both runs have a 30-second abort deadline and check source cleanup. Confirm
+audibility and the resulting stop at the prompts; allow buffered audio to drain
+after cancellation. Ctrl-C during streaming requests cancellation. There is no
+automatic repeat if setup, authentication, or the audible check fails.
+
+The JSON report separates library completion/cancellation from operator hearing
+and stop observations. `operator-confirmed` requires all of them; negative hearing
+or stop answers produce `physical-checks-not-confirmed` and a nonzero exit.
+A protocol failure reports only its stage and, when recognized, numeric HTTP/RTSP
+status, with no raw receiver messages, identifiers, PIN, seed, or traffic.
+Library settlement includes bounded **best-effort** teardown, not proof of a
+TEARDOWN acknowledgement or an independent packet/socket capture. A successful
+loopback test is not evidence of audible hardware compatibility.
+
+Offline tooling checks (no hardware or playback):
+
+```sh
+npx vitest run scripts/verify-legacy-pin-audio.test.mjs
+```
+
+Physical acceptance remains outstanding until an operator runs both authorized
+streams on an eligible PIN receiver, checks audible output/normal completion/stop,
+and records the model, software and sanitized results. If independent clean
+network teardown is required, inspect it locally without publishing raw captures.
+
+The reusable `scripts/raop-hardware-common.mjs` exports terminal input, exact endpoint
+selection, the fixed quiet sample, confirmation, sanitized failure reporting, and
+`runAudioChecks({ createSender, auth, io })`. `createSender` must return a fresh
+`RaopStream`; `auth` permits only `legacySeed`, `credentials`, or `password`, never
+volume/metadata overrides. The returned completion/cancellation booleans describe
+library/source lifecycle; audible/stop booleans are operator observations. A later,
+separate #81 password scenario can reuse this harness with hidden password input
+and `{ password }`, its own explicit password eligibility/consent, and no PIN
+fallback. This PIN entry point neither requests nor accepts a password.
+
 **Teardown on Apple TV:** an Apple TV closes the AirPlay 2 event channel while handling TEARDOWN, so the TEARDOWN reply is not read; teardown is best effort and the stream still completes.
