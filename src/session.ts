@@ -9,6 +9,8 @@ import type { HAPCredentials } from './auth/types.js';
 import type { DiscoveredDeviceInfo } from './discovery.js';
 import { SessionStreaming, type SessionPlaybackOptions, type SessionFilePlaybackOptions, type SessionPcmOptions, type SessionPlayback, type SessionAudio, type SessionStream } from './session-streaming.js';
 import type { RaopMetadata, RaopPcmSource } from './raop/stream.js';
+import type { LegacyAirPlayCredentials } from './auth/legacy-pair-setup.js';
+import type { AirPlayPlaybackMode } from './playback-selection.js';
 
 export type ControlProtocol = 'airplay' | 'mrp' | 'companion' | 'dmap';
 /** Pairing carriers are deliberately separate, even when two use the same HAP key shape. */
@@ -19,6 +21,8 @@ export interface SessionCredentials {
   dmap?: string;
   /** RAOP-specific authentication; modern RAOP otherwise reuses this receiver's AirPlay HAP pairing. */
   raop?: { hap?: HAPCredentials; legacySeed?: Buffer; password?: string };
+  /** Explicit null opts in to password-free legacy HTTP; HAP keys are never converted or discarded. */
+  legacyAirplay?: LegacyAirPlayCredentials | null;
 }
 
 const MRP_OPERATIONS = [
@@ -65,6 +69,8 @@ export const KEY_OPERATIONS: Readonly<Record<Key, SessionOperation>> = {
 export interface SessionOptions {
   controller?: ControllerInfo;
   credentials: SessionCredentials;
+  /** URL/file protocol policy; per-playback mode overrides this setting. Defaults to conservative auto. */
+  playbackMode?: AirPlayPlaybackMode;
   /** Omitted: open every eligible transport with its own credentials. Explicit entries default to required. */
   transports?: Partial<Record<ControlProtocol, { required?: boolean }>>;
   /** Limit setup to providers selected for these operations; useful for one-shot consumers. */
@@ -147,7 +153,7 @@ export class DeviceSession extends EventEmitter {
     super();
     this.credentials = { ...options.credentials };
     this.controller = controllerInfo(options.controller);
-    this.streaming = new SessionStreaming(device, this.credentials, this.controller);
+    this.streaming = new SessionStreaming(device, this.credentials, this.controller, options.playbackMode);
     this.streaming.on('ownership', handle => {
       this.emit('streamOwnership', handle);
       this.emit('featureAvailability', { stream: handle?.protocol });
@@ -168,7 +174,7 @@ export class DeviceSession extends EventEmitter {
     const protocols: ControlProtocol[] = ['airplay', 'mrp', 'companion', 'dmap'];
     this.configured = protocols.filter(protocol => explicit ? Object.hasOwn(options.transports!, protocol) :
       this.credentials[protocol] !== undefined && isSessionEndpointEligible(this.device, protocol));
-    if (!this.configured.length && !(device.port && this.credentials.airplay) && !device.raopPort) throw new Error('No usable configured control transport or streaming endpoint');
+    if (!this.configured.length && !(device.port && (this.credentials.airplay || this.credentials.legacyAirplay !== undefined)) && !device.raopPort) throw new Error('No usable configured control transport or streaming endpoint');
     for (const protocol of this.configured) {
       if (this.credentials[protocol] === undefined) throw new Error(`Missing ${protocol} credentials`);
       if (!isSessionEndpointEligible(this.device, protocol)) throw new Error(`No eligible ${protocol} endpoint`);
