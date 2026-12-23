@@ -223,10 +223,32 @@ describe('Companion sleep during wake', () => {
     await f.tv.close();
   });
 
-  it('still sends a single sleep on a persistent screensaver', async () => {
+  it('honors a new wake between the final readiness read and Sleep dispatch', async () => {
     const f = await waking();
+    f.status(3);
+    let wake: Promise<void> | undefined;
+    vi.mocked(CompanionConnection.prototype.sendMessage).mockImplementationOnce(() => { wake = f.tv.wake(); });
+    await expect(f.tv.setPowerState(PowerState.Off, { timeoutMs: 7000 })).rejects.toThrow('superseded');
+    await wake;
+    expect(f.sleepStates).toEqual([]);
+    await f.tv.close();
+  });
+
+  it('does not start another status read when the screensaver window expires', async () => {
+    const f = await waking();
+    const start = performance.now();
+    vi.mocked(CompanionConnection.prototype.sendRequest).mockImplementation(async (id, content, timeout) => {
+      if (id === 'FetchAttentionState') {
+        const remaining = 6000 - (performance.now() - start);
+        expect(remaining).toBeGreaterThan(0);
+        expect(timeout).toBeLessThanOrEqual(remaining);
+      } else if (content.get('_hidC') === 12) {
+        f.sleepStates.push(2);
+      }
+      return new Map([['_c', new Map([['state', 2]])]]);
+    });
     const pending = f.tv.suspend();
-    await vi.advanceTimersByTimeAsync(6100);
+    await vi.advanceTimersByTimeAsync(6000);
     await pending;
     expect(f.sleepStates).toEqual([2]);
     await f.tv.close();
