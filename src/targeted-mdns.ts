@@ -1,10 +1,10 @@
 import dgram from 'node:dgram';
 import { isIP } from 'node:net';
 
-export const SERVICE_TYPES = ['airplay', 'raop', 'companion-link', 'mediaremotetv', 'touch-able', 'appletv-v2', 'device-info', 'airport'] as const;
+export const SERVICE_TYPES = ['airplay', 'raop', 'companion-link', 'mediaremotetv', 'touch-able', 'appletv-v2', 'hscp', 'device-info', 'airport'] as const;
 const METADATA_TYPES = ['device-info', 'airport'] as const;
 type ServiceType = typeof SERVICE_TYPES[number];
-const SERVICE_NAMES: Record<ServiceType, string> = { airplay: '_airplay._tcp.local', raop: '_raop._tcp.local', 'companion-link': '_companion-link._tcp.local', mediaremotetv: '_mediaremotetv._tcp.local', 'touch-able': '_touch-able._tcp.local', 'appletv-v2': '_appletv-v2._tcp.local', 'device-info': '_device-info._tcp.local', airport: '_airport._tcp.local' };
+const SERVICE_NAMES: Record<ServiceType, string> = { airplay: '_airplay._tcp.local', raop: '_raop._tcp.local', 'companion-link': '_companion-link._tcp.local', mediaremotetv: '_mediaremotetv._tcp.local', 'touch-able': '_touch-able._tcp.local', 'appletv-v2': '_appletv-v2._tcp.local', hscp: '_hscp._tcp.local', 'device-info': '_device-info._tcp.local', airport: '_airport._tcp.local' };
 const MAX_RECORDS = 128;
 const MAX_NAME_BYTES = 255;
 const CACHE_FLUSH_GRACE_MS = 1_000;

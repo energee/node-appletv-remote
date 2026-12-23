@@ -1,6 +1,41 @@
-# Legacy Apple TV 2/3 (DMAP, experimental)
+# Apple TV 2/3 and desktop Music/iTunes (DMAP, experimental)
 
-Remote control for pre-tvOS Apple TVs over the legacy DMAP/DACP protocol.
+Remote control for pre-tvOS Apple TVs and compatible desktop Music/iTunes Home
+Sharing services over the legacy DMAP/DACP protocol.
+
+## Desktop Music/iTunes
+
+`scan()` browses `_hscp._tcp` on multicast and with `hosts` targeted discovery.
+These services have `dmapService: 'desktop'`, model `Desktop Music/iTunes`, and
+the advertised `Machine Name` (or `Music/iTunes` if absent). They remain separate
+from Apple TV, AirPlay, RAOP and other libraries even when hosted on the same
+computer. Their `dmap-desktop:<address>:<port>` identifiers are endpoint hints,
+not stable authenticated identities; verify the endpoint again if it changes.
+Home Sharing IDs and raw desktop instance names are not returned or logged.
+
+Enable Home Sharing in Music/iTunes on the desktop and authorize access there.
+Supply an authorized Home Sharing UUID explicitly to `DmapClient.connect(uuid)`,
+or an existing legacy pairing GUID. Discovery never automatically harvests
+Home Sharing credentials from TXT records. On versions offering Remote pairing,
+`DmapPairing` advertises a controller: select it in the desktop app's Remote
+pairing UI and enter the PIN there. The Apple TV Remotes menu instructions below
+do not apply to desktop apps. A server rejecting authorization fails login and
+releases both HTTP connections; it does not fall back to HAP or another device.
+
+Use `createClient(device, 'dmap')` or `new DmapClient(device)` for playback,
+now-playing snapshots and revision-based updates as shown below. Desktop
+navigation (arrows/select/menu/topMenu) is `unsupported` and rejects locally.
+Playback, artwork, seek, shuffle/repeat and volume remain app-dependent; inspect
+`capabilities()` and handle server rejection. Apps, accounts, keyboard, power and
+absolute volume are unavailable through this DMAP implementation.
+
+**Validation:** synthetic Bonjour fixtures and loopback HTTP/UDP peers only.
+Tested macOS/Music/iTunes versions: **none**. Playback, now-playing, live updates,
+authorization and the desktop pairing UI have not been verified on an authorized
+desktop. This support remains experimental pending that evidence; no physical
+device interoperability is claimed.
+
+## Legacy Apple TV
 
 `scan()` also browses `_touch-able._tcp` and `_appletv-v2._tcp` and exposes
 `dmapPort` and `dmapAddress`. DMAP joins a modern device only on an address also
