@@ -8,8 +8,16 @@ export interface DigestChallenge {
 
 const SUPPORTED_PARAMETERS: Record<string, true> = { realm: true, nonce: true, opaque: true, algorithm: true, qop: true, charset: true, userhash: true, stale: true };
 
+/** Fixed vocabulary only: no receiver-provided strings, including parameter names. */
+export interface LegacyDigestEvidence {
+  scheme: 'Digest';
+  algorithm: 'MD5' | 'implicit-MD5';
+  qop: 'absent';
+  opaque: boolean;
+}
+
 /** Parse the single legacy MD5 Digest challenge documented for password-protected RAOP. */
-export function parseLegacyDigestChallenge(header: string): DigestChallenge {
+export function parseLegacyDigestChallenge(header: string, report?: (evidence: LegacyDigestEvidence) => void): DigestChallenge {
   const scheme = /^Digest[ \t]+/i.exec(header);
   if (!scheme) throw new Error('Unsupported RAOP authentication challenge');
   const parameters = parseParameters(header.slice(scheme[0].length));
@@ -26,6 +34,10 @@ export function parseLegacyDigestChallenge(header: string): DigestChallenge {
   if (parameters.has('charset')) throw new Error('Unsupported RAOP Digest charset');
   if (parameters.has('userhash')) throw new Error('Unsupported RAOP Digest userhash');
   if (parameters.has('stale')) throw new Error('Unsupported RAOP Digest stale challenge');
+  report?.({
+    scheme: 'Digest', algorithm: parameters.has('algorithm') ? 'MD5' : 'implicit-MD5',
+    qop: 'absent', opaque: parameters.has('opaque'),
+  });
   return { realm, nonce, opaque: parameters.get('opaque') };
 }
 

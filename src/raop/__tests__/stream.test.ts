@@ -687,7 +687,11 @@ describe('legacy RAOP streaming', () => {
     const module = await load();
     const peer = await receiver('digest');
     useControlledClock();
-    await new module.RaopStream('127.0.0.1', peer.port, { ...txt, pw }).stream(Buffer.alloc(4), { password: 'test-only' });
+    const evidence: unknown[] = [];
+    await new module.RaopStream('127.0.0.1', peer.port, { ...txt, pw }).stream(Buffer.alloc(4), {
+      password: 'test-only', onLegacyDigestChallenge: report => evidence.push(report),
+    });
+    expect(evidence).toStrictEqual([{ scheme: 'Digest', algorithm: 'implicit-MD5', qop: 'absent', opaque: false }]);
     const [first, retry, ...rest] = peer.requests;
     expect(first.headers.authorization).toBeUndefined();
     expect(retry.method).toBe('ANNOUNCE');
