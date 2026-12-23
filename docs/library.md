@@ -515,6 +515,25 @@ commands were sent. In an earlier AirPods test, one acknowledged `volumeDown()`
 **increased** perceived volume. Do not use repeated decrements as a safety limit
 or rely on a cached level to confirm the direction.
 
+A separate [AirPlay fixture check](https://github.com/energee/node-appletv-remote/issues/83)
+on tvOS 26.6.1 (23L781) used a Companion-only client for `_iMC` updates and
+an independent AirPlay session for playback status. Across silent audio and
+HLS playback each TV delivered four `_iMC` events. Play and pause changed
+between `unavailable` and `supported`. During HLS playback:
+
+| Model | Next / previous | Absolute volume |
+| --- | --- | --- |
+| AppleTV6,2 | unavailable | unavailable |
+| AppleTV5,3 | unavailable | supported |
+
+After a second queue insertion was acknowledged, both receivers still reported
+the original 42-second item playing and neither enabled next or previous.
+Acceptance did not prove a navigable queue. Neither command was sent. To test
+navigation, first establish an independently visible multi-item queue and check
+item identity before and after each command, not just elapsed time. The volume
+flags describe the active outputs during this check, not the models in general.
+No volume, output-switching or refusal probe was performed.
+
 ## Media results, state and runtime availability
 
 `play`, `pause`, `stop`, `next`, `previous`, seek, shuffle, repeat and skip commands
