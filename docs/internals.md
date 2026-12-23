@@ -50,6 +50,40 @@ and observed effect. Omit PINs, credentials, raw pairing messages, text and
 identifiers. Only collect observations on equipment and accounts you are
 authorized to inspect.
 
+### Native-controller interoperability boundaries
+
+On two authorized receivers (AppleTV5,3 and AppleTV6,2, tvOS 26.6.1,
+build 23L781), discovery and fresh connections with existing credentials gave
+the following **client-side** evidence for [#91](https://github.com/energee/node-appletv-remote/issues/91):
+
+| Mode | Observed here | Not established |
+| --- | --- | --- |
+| Companion | `_companion-link._tcp`, authenticated status reads and media-control events | Which advertised fields a native controller requires, or its first-pair UI |
+| MRP over AirPlay | `_airplay._tcp`, verified tunnel and now-playing updates | Whether a native controller selects that path from a minimal advertisement |
+| Standalone MRP | Neither TV exposed a standalone endpoint in the scan | A compatible controller/legacy receiver pair; a working tunnel is not a control for this mode |
+
+A native-controller test needs a separate, consenting operator and test
+identities. Record controller/receiver software, chosen mode, whether the target
+appears, the order of prompts, and the resulting state of a benign control.
+Record refusal and reconnect independently of the happy path. Do not infer
+required TXT keys from every key present in a successful browse.
+
+Before implementing a controller-facing endpoint:
+
+- Require explicit approval for the test, the particular receiver and each
+  enrolled controller. Do not reuse a receiver's identity or its client keys.
+- Keep controller trust separate from the outbound receiver pairing. Unknown,
+  removed or unverified controllers must be refused before any receiver action.
+  Reconnecting an approved controller must not silently enroll another one.
+- Report only the mode, operation category, relative timing and outcome. Keep
+  raw payloads, pairing proofs, identifiers, text, media and URLs out of reports.
+- End the session on withdrawal, timeout or disconnect. Verify advertisements
+  disappear, listeners close, outstanding operations stop and temporary trust
+  is removed. Test the old controller cannot reconnect after revocation.
+
+No controller-facing service was published or paired in these checks. Media
+relay and protected streams are outside this diagnostic scope.
+
 ## Legacy HTTP playback
 
 `LegacyAirPlayPlaybackSession` owns one HTTP control socket and one PTTH reverse
