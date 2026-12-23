@@ -14,11 +14,12 @@
 ### Hardware verification
 
 - Companion-only sleep, wake, repeated power commands and Home after wake were verified
-  on Apple TV 4K (AppleTV6,2) running tvOS 26.6.1 (#84). The earlier sleep failure
-  on tvOS 26.6 did not recur. No power command behavior changed.
+  on Apple TV 4K (AppleTV6,2) running tvOS 26.6.1 (#84).
 
 ### Fixed
 
+- Companion suspend waits through wake-up before sending Sleep once. Apple TV 4K
+  and HD can report On while still ignoring Sleep (#84).
 - Refresh artwork when a player reuses the same item for new track metadata.
 - Local `.mp4` playback now uses FFmpeg to serve HLS without re-encoding. Use
   `delivery: 'direct'` to keep serving the original bytes.

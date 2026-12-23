@@ -590,7 +590,8 @@ Companion setup registers the remote service before TVRC and RTI initialization,
 then subscribes to media events. Power sends release-only Wake 13 / Sleep 12 requests.
 On AppleTV6,2 running tvOS 26.6.1, Companion-only sleep and wake worked in two
 supervised cycles. Repeating either command left the device in the requested state.
-An earlier tvOS 26.6 sleep request was acknowledged but left the device awake.
+Right after wake, tvOS can acknowledge Sleep without acting on it. Companion
+suspend now checks readiness for up to six seconds before sending Sleep once.
 Use `power` or `watch` to check the result rather than relying on command completion.
 
 Output IDs must be the receiver's AirPlay **`psi`** UUID, which `atv scan` prints as `psi=...`; its `deviceid` (MAC) and `pi` are ignored by the TV and time out after five seconds. Comma-separated IDs are trimmed and must be unique and nonblank (checked before connecting). `output add/remove/set` print the confirmed selected outputs afterward; `atv output set ""` is rejected, so the CLI cannot clear all outputs.
